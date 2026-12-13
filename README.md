@@ -16,6 +16,10 @@ It was built for setups where several agents run side by side in one terminal wi
 
 The pictures below use a small made-up project (a flower-measurement demo), not real work.
 
+**Daily journal** – one page per day. Every prompt is shown with its answer, the result files that changed during that turn, the figures, and the terminal captures taken at the prompt and at the answer. A daily report (Markdown) is rendered at the top when one exists.
+
+![Daily journal](docs/journal.png)
+
 **Timeline** – prompts, answers, agent messages and file writes from several sessions on one page, with free-text search and drop-down filters.
 
 ![Timeline](docs/timeline.png)
@@ -40,7 +44,7 @@ The pictures below use a small made-up project (a flower-measurement demo), not 
 | The agent writes or edits a file | file path | `events/` |
 | An answer finishes | answer text, screenshot, versioned copies of changed result files | `events/`, `screens/`, `artifacts/` |
 | A subagent finishes | its result | `events/` |
-| Every prompt and answer | the viewer page is rebuilt | `index.html` |
+| Every prompt and answer | the viewer and the daily journal pages are rebuilt | `index.html`, `days/<date>.html` |
 | `/research-log` | a daily report | `daily_reports/` |
 
 Result files are copied as `<time>_<hash>` each time their content changes, so an overwritten figure or table can still be opened.
@@ -78,7 +82,7 @@ It also writes `Research_Log/.gitignore` so raw logs are never committed. Run th
 1. Open Claude Code in the project.
 2. **Once**, type `/hooks`, check that `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `SubagentStop` and `Stop` are listed, and press Esc (or restart Claude Code). Do this in every session window of the project.
 3. Work as usual.
-4. Open `Research_Log\index.html` in a browser; press F5 to refresh.
+4. Open `Research_Log\index.html` in a browser; press F5 to refresh. The top of the page lists the **journal by day**; open a day to read it turn by turn.
 5. For a daily summary, type `/research-log` (add `capture` for a screenshot). The skill text is in Korean; edit `SKILL.md` if you prefer another language.
 
 ## Use with Codex (or any agent without these hooks)
@@ -112,9 +116,23 @@ It also writes `Research_Log/.gitignore` so raw logs are never committed. Run th
 | Recover Claude prompts from before the hooks were on | `python Research_Log\tools\backfill_transcripts.py 2026-12-13` |
 | Self-test | `python tests\smoke_test.py` (in this repository) |
 
+## The daily journal (`days/<date>.html`)
+
+The journal answers "what did I ask, what came back, and what did it produce?" for one day.
+
+- A **turn** is one prompt plus everything that followed in the same session until its next prompt.
+- Each turn card shows: the prompt, the answer(s), subagent results, **the result files that changed during the turn** (each linked to the saved copy of that version), the **figures** among them, and the **terminal captures** taken at the prompt and at the answer.
+- "recorded" = the agent wrote the file with a file tool in that turn. "by time" = the file changed while that turn was working (from the prompt until 30 seconds after its last event); files that another session wrote with a file tool are not mixed in.
+- Filters: free-text search, author, "only prompts I typed" (hides agent-to-agent messages and notifications), "only turns with results".
+- Click any figure or capture to open the viewer; the arrow keys step through the pictures of the day, and "Go to this turn" jumps back to the turn a picture belongs to.
+- The bottom of the page has every figure and capture of the day in time order.
+- If `daily_reports/<date>.md` exists (written by `/research-log`), it is rendered at the top.
+- From the main page, each prompt in the timeline has a `[results]` link to its turn in the journal.
+- Rebuild by hand: `python Research_Log\tools\build_journal.py` (it also runs whenever `build_index.py` runs).
+
 ## The viewer (`index.html`)
 
-Sections, top to bottom: timeline, figures, screen captures, daily reports, token usage, result files (the longest list, kept last).
+Sections, top to bottom: journal by day (links to the daily pages), timeline, figures, screen captures, daily reports, token usage, result files (the longest list, kept last).
 
 - **Language**: switch between Korean and English in the left menu; the choice is remembered. Default comes from `language` in `config.json`.
 - **Timeline search**: free text (all words must match), a **frequent words** drop-down (also offered as autocomplete), and drop-downs for **author**, **type** (prompt, answer, agent message, subagent, file, notification) and **date**. A counter shows "shown / total".

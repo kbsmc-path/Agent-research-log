@@ -23,7 +23,7 @@ please make show check add get set run file files
 
 I18N = {
     'ko': {'title': 'Agent Research Log', 'subtitle': 'Claude Code · Codex 등 LLM 에이전트와 한 작업의 기록', 'nav_tl': '타임라인', 'nav_img': '그림', 'nav_scr': '화면 캡처', 'nav_rep': '일일 보고서',
-           'nav_use': '토큰 사용량', 'nav_art': '결과 파일',
+           'nav_use': '토큰 사용량', 'nav_art': '결과 파일', 'nav_day': '날짜별 일지', 'h_day': '날짜별 일지', 'd_open': '일지 열기', 'd_day': '날짜', 'd_turns': '차례', 'd_prompts': '지시', 'd_files': '결과 파일', 'd_caps': '화면 캡처', 'd_who': '세션', 'd_link': '결과 보기', 'd_help': '지시마다 답변, 바뀐 결과 파일, 그림, 화면 캡처를 묶어 보여 줍니다.',
            'note': '내부 열람용입니다. 지시 원문, 화면 캡처, 결과 파일에 민감한 정보가 있을 수 있으므로 이 폴더는 외부로 공유하지 않습니다.',
            'built': '생성', 'n_events': '이벤트', 'n_files': '결과 파일', 'n_versions': '버전', 'n_screens': '화면 캡처',
            'search': '검색어 (지시, 답변, 파일 이름)', 'all_who': '작성자 전체', 'all_type': '종류 전체', 'all_day': '날짜 전체',
@@ -41,7 +41,7 @@ I18N = {
            'lb_help': '← → 이동, Home/End 처음·끝, Esc 닫기, 그림 클릭 = 원래 크기', 'lb_prev': '이전 (←)', 'lb_next': '다음 (→)',
            'lb_close': '닫기 (Esc)', 'to_timeline': '타임라인에서 보기'},
     'en': {'title': 'Agent Research Log', 'subtitle': 'A record of work done with LLM agents (Claude Code, Codex, ...)', 'nav_tl': 'Timeline', 'nav_img': 'Figures', 'nav_scr': 'Screen captures', 'nav_rep': 'Daily reports',
-           'nav_use': 'Token usage', 'nav_art': 'Result files',
+           'nav_use': 'Token usage', 'nav_art': 'Result files', 'nav_day': 'Journal by day', 'h_day': 'Journal by day', 'd_open': 'Open journal', 'd_day': 'Date', 'd_turns': 'Turns', 'd_prompts': 'Prompts', 'd_files': 'Result files', 'd_caps': 'Screen captures', 'd_who': 'Sessions', 'd_link': 'results', 'd_help': 'Each prompt is shown with its answer, the result files that changed, figures and screen captures.',
            'note': 'Internal use only. Prompts, screen captures and result files may hold sensitive data; do not share this folder.',
            'built': 'Built', 'n_events': 'events', 'n_files': 'result files', 'n_versions': 'versions', 'n_screens': 'screen captures',
            'search': 'Search (prompts, answers, file names)', 'all_who': 'All authors', 'all_type': 'All types', 'all_day': 'All dates',
@@ -60,6 +60,15 @@ I18N = {
            'lb_close': 'Close (Esc)', 'to_timeline': 'Show in timeline'},
 }
 T = lambda k: f"<span data-k='{k}'>{esc(I18N['ko'][k])}</span>"
+
+
+def clean_message(text):
+    """Agent-to-agent messages arrive wrapped in tags; show the sender and the message only."""
+    m = re.search(r'<(?:cross-session-message|agent-message)[^>]*?(?:from-name="([^"]*)")?[^>]*>(.*?)</(?:cross-session-message|agent-message)>', text, re.S)
+    if not m:
+        return text
+    sender = m.group(1) or (re.search(r'from="([^"]*)"', text) or [None, ''])[1]
+    return (f'[{sender}] ' if sender else '') + m.group(2).strip()
 
 
 def load(pattern):
@@ -97,7 +106,7 @@ def main():
     arts = load('artifacts.jsonl')
 
     # ---- timeline
-    tl, prompts, file_writes = [], [], {}
+    tl, prompts, file_writes, turn_no = [], [], {}, {}
     for i, e in enumerate(events):
         key, cls = KIND.get(e.get('event'), (None, 'x'))
         body = e.get('prompt') or e.get('response') or e.get('file_path') or e.get('source') or ''
@@ -116,6 +125,7 @@ def main():
             head = str(body).lstrip()[:200]
             if any(m in head for m in AGENT_MSG):
                 key, cls = 'msg', 's'                      # sent by another agent, not typed by the user
+                body = clean_message(str(body))
             elif head.startswith(SYSTEM_MSG):
                 key, cls = 'sys', 'x'
             else:
@@ -124,6 +134,11 @@ def main():
         short = esc(body[:300]) + ('…' if len(body) > 300 else '')
         full = f"<details><summary>{short}</summary><pre>{esc(body)}</pre></details>" if len(body) > 300 else short
         name = T(key) if key else esc(e.get('event'))
+        if e.get('event') == 'UserPromptSubmit':           # same numbering as build_journal: every prompt event of the day, in time order
+            d0 = e.get('ts', '')[:10]
+            n0 = turn_no.get(d0, 0)
+            turn_no[d0] = n0 + 1
+            full += f" <a class='tolink' href='days/{esc(d0)}.html#t{n0}'>[{T('d_link')}]</a>"
         w = who(e.get('session_id'))
         tl.append(f"<tr id='e{i}' class='{cls}' data-w='{esc(w)}' data-t='{key or 'x'}' data-d='{esc(e.get('ts', '')[:10])}'>"
                   f"<td>{esc(e.get('ts', '')[:19].replace('T', ' '))}</td><td>{esc(w)}</td><td>{name}</td><td>{full}</td></tr>")
@@ -192,6 +207,20 @@ def main():
         usage = (f"<p>{esc(u.get('generated', '')[:16].replace('T', ' '))} · {T('use_note')}</p><table><tr><th>{T('u_sess')}</th><th>{T('u_agent')}</th>"
                  f"<th>{T('u_model')}</th><th>{T('u_in')}</th><th>{T('u_out')}</th><th>{T('u_cr')}</th><th>{T('u_cw')}</th><th>{T('u_last')}</th></tr>{rows}</table>")
 
+    # ---- journal pages (one per day) and their summary table
+    days_table = none_txt = T('none')
+    try:
+        import build_journal
+        summ = build_journal.build()
+        build_journal_index = getattr(build_journal, 'main', None)
+        rows = ''.join(f"<tr><td><a href='days/{esc(x['day'])}.html'><b>{esc(x['day'])}</b> · {T('d_open')}</a></td><td>{x['turns']}</td><td>{x['prompts']}</td>"
+                       f"<td>{x['files']}</td><td>{x['captures']}</td><td>{esc(x['who'])}</td></tr>" for x in reversed(summ))
+        if rows:
+            days_table = (f"<table><tr><th>{T('d_day')}</th><th>{T('d_turns')}</th><th>{T('d_prompts')}</th><th>{T('d_files')}</th>"
+                          f"<th>{T('d_caps')}</th><th>{T('d_who')}</th></tr>{rows}</table>")
+    except Exception as exc:                                # the journal must never break the main page
+        days_table = f"<p class='nocopy'>journal: {esc(exc)}</p>"
+        print('journal pages were NOT rebuilt:', repr(exc))
     opt = lambda vals: ''.join(f"<option value='{esc(v)}'>{esc(v)}</option>" for v in vals)
     types = ''.join(f"<option value='{k}' data-k='{k}'>{esc(I18N['ko'][k])}</option>" for k in ('prompt', 'answer', 'msg', 'subagent', 'file', 'sys', 'start'))
     kwopt = ''.join(f"<option value='{esc(w)}'>{esc(w)}</option>" for w in kws)
@@ -200,7 +229,7 @@ def main():
             .replace('__STAMP__', f"{T('built')}: {datetime.datetime.now():%Y-%m-%d %H:%M} · {T('n_events')} {len(events):,} · {T('n_files')} {len(by):,} "
                                   f"({T('n_versions')} {len(arts):,}) · {T('n_screens')} {len(screens):,}")
             .replace('__WHO__', opt(whos)).replace('__TYPES__', types).replace('__DAYS__', opt(days)).replace('__KW__', kwopt)
-            .replace('__TL__', ''.join(tl)).replace('__IMGS__', ''.join(imgs) or none).replace('__SCR__', ''.join(sc) or none)
+            .replace('__DAYS_TABLE__', days_table).replace('__TL__', ''.join(tl)).replace('__IMGS__', ''.join(imgs) or none).replace('__SCR__', ''.join(sc) or none)
             .replace('__REP__', rp or f'<li>{none}</li>').replace('__USE__', usage or none).replace('__ART__', art_html or none))
     for k in I18N['ko']:
         page = page.replace('{{' + k + '}}', T(k))
@@ -223,16 +252,17 @@ pre{white-space:pre-wrap;word-break:break-word;background:#f6f8fa;padding:8px}
 .bar input[type=search]{padding:6px 10px;width:300px}.bar select,.bar button{padding:6px 8px}.bar label{white-space:nowrap}
 .nocopy{color:#a55}.note{color:#8a4b00;background:#fff3e0;padding:8px 12px}.cnt{color:#667;font-weight:normal;font-size:12px;margin-left:6px}
 details.grp{margin:6px 0;border:1px solid #dde3ea;border-radius:4px}details.grp>summary{padding:7px 10px;cursor:pointer;font-weight:bold;background:#f4f6f9}
-#t td:nth-child(-n+3){white-space:nowrap}table.art td{font-size:13px}table.art td:first-child{word-break:break-all;min-width:200px}table.art td:nth-child(n+2):nth-child(-n+5){white-space:nowrap}table.art td:nth-child(6){min-width:260px}.otx{color:#445;font-size:12px}.how{color:#889;font-size:11px}
+#t td:nth-child(-n+3){white-space:nowrap}table.art td{font-size:13px}table.art td:first-child{word-break:break-all;min-width:200px}table.art td:nth-child(n+2):nth-child(-n+5){white-space:nowrap}table.art td:nth-child(6){min-width:260px}.otx{color:#445;font-size:12px}a.tolink{font-size:12px;white-space:nowrap}.how{color:#889;font-size:11px}
 #lb{position:fixed;inset:0;background:rgba(10,14,20,.94);display:none;z-index:9;flex-direction:column;align-items:center;justify-content:center}
 #lb.on{display:flex}#lb img{max-width:94vw;max-height:84vh;width:auto;border:0;cursor:zoom-in}#lb.zoom{overflow:auto;justify-content:flex-start}
 #lb.zoom img{max-width:none;max-height:none;cursor:zoom-out}#lbcap{color:#e6edf5;padding:8px 14px;font-size:13px;text-align:center;word-break:break-all}
 #lb button{position:fixed;top:50%;transform:translateY(-50%);background:rgba(255,255,255,.14);color:#fff;border:0;font-size:34px;width:54px;height:84px;cursor:pointer;border-radius:6px}
 #lb button:hover{background:rgba(255,255,255,.3)}#lbp{left:10px}#lbn{right:10px}#lb #lbx{top:34px;right:10px;left:auto;height:44px;width:44px;font-size:24px}</style></head>
-<body><nav><h1>__TITLE__</h1><div class="sub">{{subtitle}}</div><a href="#tl">{{nav_tl}}</a><a href="#img">{{nav_img}}</a><a href="#scr">{{nav_scr}}</a>
+<body><nav><h1>__TITLE__</h1><div class="sub">{{subtitle}}</div><a href="#day">{{nav_day}}</a><a href="#tl">{{nav_tl}}</a><a href="#img">{{nav_img}}</a><a href="#scr">{{nav_scr}}</a>
 <a href="#rep">{{nav_rep}}</a><a href="#use">{{nav_use}}</a><a href="#art">{{nav_art}}</a>
 <select id="lang" title="Language"><option value="ko">한국어</option><option value="en">English</option></select></nav>
 <main><p class="note">{{note}}</p><p>__STAMP__</p>
+<h2 id="day">{{h_day}}</h2><p>{{d_help}}</p>__DAYS_TABLE__
 <h2 id="tl">{{nav_tl}}</h2>
 <div class="bar"><input type="search" id="q" data-ph="search" list="kwl"><datalist id="kwl">__KW__</datalist>
 <select id="fk"><option value="" data-k="kw"></option>__KW__</select>

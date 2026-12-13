@@ -23,7 +23,8 @@ description: 이 프로젝트의 작업 기록(Research_Log)을 갱신한다. �
    - 검증한 것 / 검증하지 못한 것
    - 다음 할 일
 5. 타임라인 HTML 재생성: `python Research_Log/tools/build_index.py`
-6. 사용자에게 `Research_Log/index.html`의 전체 경로와 보고서 경로를 알려 준다.
+6. 사용자에게 `Research_Log/index.html`과 그날의 일지 `Research_Log/days/<YYYY-MM-DD>.html`의 전체 경로, 보고서 경로를 알려 준다.
+   일일 보고서는 일지 페이지 맨 위에 함께 표시된다.
 
 ## 규칙
 - 일일 보고서에는 개인 식별 정보(환자 번호, 검사 번호, 원문 기록 등)를 쓰지 않는다. 집계 수치만 쓴다.

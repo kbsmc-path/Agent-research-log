@@ -47,6 +47,11 @@ with tempfile.TemporaryDirectory(prefix='rlk test ') as proj:           # path w
     run([os.path.join(tools, 'build_index.py')])
     html = open(os.path.join(proj, 'Research_Log', 'index.html'), encoding='utf-8').read()
     check('index.html built with the prompt and the viewer', 'hello' in html and 'id="lb"' in html)
+    jp = os.path.join(proj, 'Research_Log', 'days', day + '.html')
+    check('daily journal page built', os.path.exists(jp))
+    jh = open(jp, encoding='utf-8').read() if os.path.exists(jp) else ''
+    check('journal shows the prompt as a turn', "class='turn" in jh and 'hello' in jh)
+    check('main page links each prompt to its journal turn', f"days/{day}.html#t0" in html)
     check('usage summary runs', run([os.path.join(tools, 'usage_summary.py')]).returncode == 0)
     check('codex import runs (no sessions for this folder)', run([os.path.join(tools, 'import_codex.py')]).returncode == 0)
     check('watch --once runs', run([os.path.join(tools, 'watch.py'), '--once', '--no-capture']).returncode == 0)
