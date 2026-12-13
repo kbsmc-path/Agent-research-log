@@ -1,5 +1,7 @@
 # Agent Research Log
 
+*LLM 에이전트 작업을 자동으로 기록하는 연구 로그 (Auto Research Log for LLMs)*
+
 [English](README.md) · 한국어
 
 AI 에이전트(Claude Code, OpenAI Codex 등)와 함께 일할 때, **내가 내린 지시, 에이전트의 답변, 만들어진 결과 파일, 작업 화면**을

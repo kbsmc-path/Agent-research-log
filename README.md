@@ -1,5 +1,7 @@
 # Agent Research Log
 
+*Auto Research Log for LLMs*
+
 English · [한국어](README.ko.md)
 
 A small, dependency-free kit that keeps a **local record of work done with LLM coding agents** (Claude Code, OpenAI Codex, …):
