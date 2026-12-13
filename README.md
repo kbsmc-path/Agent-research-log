@@ -1,2 +1,2 @@
-# -agent-research-log
+# agent-research-log
 Auto Research Log for LLMs
