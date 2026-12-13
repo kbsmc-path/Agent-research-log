@@ -1,0 +1,25 @@
+{
+  "title": "Agent Research Log",
+  "language": "en",
+  "watch": [
+    "outputs/**/*",
+    "results/**/*",
+    "figures/**/*",
+    "*.py",
+    "*.R",
+    "*.md"
+  ],
+  "exclude_parts": [
+    "Research_Log",
+    "__pycache__",
+    "node_modules",
+    ".claude",
+    ".git"
+  ],
+  "copy_max_mb": 25,
+  "hash_max_mb": 50,
+  "capture_enabled": true,
+  "capture_min_interval_sec": 3,
+  "capture_window_process": "WindowsTerminal",
+  "session_labels": {}
+}
