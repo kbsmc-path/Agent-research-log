@@ -12,6 +12,26 @@ It was built for setups where several agents run side by side in one terminal wi
 - No packages to install: Python standard library and Windows PowerShell only.
 - Goal: open a result figure months later and still see which prompt produced it, what the screen looked like, and what the earlier versions were.
 
+## Screenshots
+
+The pictures below use a small made-up project (a flower-measurement demo), not real work.
+
+**Timeline** – prompts, answers, agent messages and file writes from several sessions on one page, with free-text search and drop-down filters.
+
+![Timeline](docs/timeline.png)
+
+**Filtering** – here: type = Prompt, search = "scatter".
+
+![Filtered timeline](docs/filter.png)
+
+**Result files** – every version is kept, and each file links back to the prompt it first came from.
+
+![Result files](docs/files.png)
+
+**Image viewer** – click a figure or screen capture, then use the arrow keys to step through them.
+
+![Image viewer](docs/viewer.png)
+
 ## What gets recorded
 
 | When | What | Where |

@@ -102,13 +102,16 @@ def main():
         key, cls = KIND.get(e.get('event'), (None, 'x'))
         body = e.get('prompt') or e.get('response') or e.get('file_path') or e.get('source') or ''
         if e.get('event') == 'PostToolUse':
-            body = f"{e.get('tool_name')}: {e.get('file_path') or e.get('command') or ''}"
+            shown = e.get('file_path') or e.get('command') or ''
             if e.get('file_path'):
                 try:
-                    rel = os.path.relpath(e['file_path'], PROJ).replace(os.sep, '/').lower()
-                    file_writes.setdefault(rel, []).append((e.get('ts', ''), e.get('session_id')))
+                    rel = os.path.relpath(e['file_path'], PROJ).replace(os.sep, '/')
+                    if not rel.startswith('..'):
+                        shown = rel                        # inside the project: show the short path
+                    file_writes.setdefault(rel.lower(), []).append((e.get('ts', ''), e.get('session_id')))
                 except ValueError:
                     pass
+            body = f"{e.get('tool_name')}: {shown}"
         if e.get('event') == 'UserPromptSubmit':
             head = str(body).lstrip()[:200]
             if any(m in head for m in AGENT_MSG):
@@ -220,7 +223,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:#f6f8fa;padding:8px}
 .bar input[type=search]{padding:6px 10px;width:300px}.bar select,.bar button{padding:6px 8px}.bar label{white-space:nowrap}
 .nocopy{color:#a55}.note{color:#8a4b00;background:#fff3e0;padding:8px 12px}.cnt{color:#667;font-weight:normal;font-size:12px;margin-left:6px}
 details.grp{margin:6px 0;border:1px solid #dde3ea;border-radius:4px}details.grp>summary{padding:7px 10px;cursor:pointer;font-weight:bold;background:#f4f6f9}
-table.art td{font-size:13px;word-break:break-all}table.art td:nth-child(6){min-width:260px}.otx{color:#445;font-size:12px}.how{color:#889;font-size:11px}
+#t td:nth-child(-n+3){white-space:nowrap}table.art td{font-size:13px}table.art td:first-child{word-break:break-all;min-width:200px}table.art td:nth-child(n+2):nth-child(-n+5){white-space:nowrap}table.art td:nth-child(6){min-width:260px}.otx{color:#445;font-size:12px}.how{color:#889;font-size:11px}
 #lb{position:fixed;inset:0;background:rgba(10,14,20,.94);display:none;z-index:9;flex-direction:column;align-items:center;justify-content:center}
 #lb.on{display:flex}#lb img{max-width:94vw;max-height:84vh;width:auto;border:0;cursor:zoom-in}#lb.zoom{overflow:auto;justify-content:flex-start}
 #lb.zoom img{max-width:none;max-height:none;cursor:zoom-out}#lbcap{color:#e6edf5;padding:8px 14px;font-size:13px;text-align:center;word-break:break-all}
