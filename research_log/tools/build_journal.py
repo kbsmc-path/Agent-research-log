@@ -189,7 +189,11 @@ def collect():
     return cfg, turns, by, screens, who
 
 
+TURN_INFO = {}   # (day, turn index) -> {'files': n, 'figs': n, 'caps': n}; filled by build(), read by build_index
+
+
 def build():
+    TURN_INFO.clear()
     cfg, turns, by, screens, who = collect()
     lang = cfg.get('language', 'ko') if cfg.get('language') in I18N else 'ko'
     title = cfg.get('title') or bi.I18N['ko']['title']
@@ -252,6 +256,7 @@ def build():
                     f"<figure><a class='lb' data-g='day' data-cap='{esc(s['time'])} {esc(s['tag'])} {esc(s['who'])}' data-turn='t{i}' href='../{esc(s['rel'])}'>"
                     f"<img loading='lazy' src='../{esc(s['rel'])}'></a><figcaption>{esc(s['time'])} {esc(s['tag'])}</figcaption></figure>" for s in caps) + "</div>")
             has = bool(changed or written or figs or caps)
+            TURN_INFO[(day, i)] = {'files': len({p for p, _, _ in changed} | set(written)), 'figs': len(figs), 'caps': len(caps)}
             prompt = t['prompt']
             pshort = esc(prompt[:600]) + ('…' if len(prompt) > 600 else '')
             pfull = f"<details><summary>{pshort}</summary><pre>{esc(prompt)}</pre></details>" if len(prompt) > 600 else f"<div class='ptext'>{pshort}</div>"

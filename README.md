@@ -127,7 +127,7 @@ The journal answers "what did I ask, what came back, and what did it produce?" f
 - Click any figure or capture to open the viewer; the arrow keys step through the pictures of the day, and "Go to this turn" jumps back to the turn a picture belongs to.
 - The bottom of the page has every figure and capture of the day in time order.
 - If `daily_reports/<date>.md` exists (written by `/research-log`), it is rendered at the top.
-- From the main page, each prompt in the timeline has a `[results]` link to its turn in the journal.
+- From the main page, each prompt in the timeline shows what its turn produced: a blue badge such as `▶ files 3 · figures 1 · captures 2` when there are results (click to open that turn in the journal), or a dim `no results` mark when there are none. "Only prompts with results" filters the timeline.
 - Rebuild by hand: `python Research_Log\tools\build_journal.py` (it also runs whenever `build_index.py` runs).
 
 ## The daily report

@@ -23,7 +23,7 @@ please make show check add get set run file files
 
 I18N = {
     'ko': {'title': 'Agent Research Log', 'subtitle': 'Claude Code · Codex 등 LLM 에이전트와 한 작업의 기록', 'nav_tl': '타임라인', 'nav_img': '그림', 'nav_scr': '화면 캡처', 'nav_rep': '일일 보고서',
-           'nav_use': '토큰 사용량', 'nav_art': '결과 파일', 'nav_day': '날짜별 일지', 'h_day': '날짜별 일지', 'd_open': '일지 열기', 'd_day': '날짜', 'd_turns': '차례', 'd_prompts': '지시', 'd_files': '결과 파일', 'd_caps': '화면 캡처', 'd_who': '세션', 'd_link': '결과 보기', 'd_help': '지시마다 답변, 바뀐 결과 파일, 그림, 화면 캡처를 묶어 보여 줍니다.',
+           'nav_use': '토큰 사용량', 'nav_art': '결과 파일', 'nav_day': '날짜별 일지', 'h_day': '날짜별 일지', 'd_open': '일지 열기', 'd_day': '날짜', 'd_turns': '차례', 'd_prompts': '지시', 'd_files': '결과 파일', 'd_caps': '화면 캡처', 'd_who': '세션', 'd_link': '결과 보기', 'r_files': '파일', 'r_figs': '그림', 'r_caps': '캡처', 'r_none': '결과 없음', 'only_res': '결과가 있는 지시만', 'd_help': '지시마다 답변, 바뀐 결과 파일, 그림, 화면 캡처를 묶어 보여 줍니다.',
            'note': '내부 열람용입니다. 지시 원문, 화면 캡처, 결과 파일에 민감한 정보가 있을 수 있으므로 이 폴더는 외부로 공유하지 않습니다.',
            'built': '생성', 'n_events': '이벤트', 'n_files': '결과 파일', 'n_versions': '버전', 'n_screens': '화면 캡처',
            'search': '검색어 (지시, 답변, 파일 이름)', 'all_who': '작성자 전체', 'all_type': '종류 전체', 'all_day': '날짜 전체',
@@ -41,7 +41,7 @@ I18N = {
            'lb_help': '← → 이동, Home/End 처음·끝, Esc 닫기, 그림 클릭 = 원래 크기', 'lb_prev': '이전 (←)', 'lb_next': '다음 (→)',
            'lb_close': '닫기 (Esc)', 'to_timeline': '타임라인에서 보기'},
     'en': {'title': 'Agent Research Log', 'subtitle': 'A record of work done with LLM agents (Claude Code, Codex, ...)', 'nav_tl': 'Timeline', 'nav_img': 'Figures', 'nav_scr': 'Screen captures', 'nav_rep': 'Daily reports',
-           'nav_use': 'Token usage', 'nav_art': 'Result files', 'nav_day': 'Journal by day', 'h_day': 'Journal by day', 'd_open': 'Open journal', 'd_day': 'Date', 'd_turns': 'Turns', 'd_prompts': 'Prompts', 'd_files': 'Result files', 'd_caps': 'Screen captures', 'd_who': 'Sessions', 'd_link': 'results', 'd_help': 'Each prompt is shown with its answer, the result files that changed, figures and screen captures.',
+           'nav_use': 'Token usage', 'nav_art': 'Result files', 'nav_day': 'Journal by day', 'h_day': 'Journal by day', 'd_open': 'Open journal', 'd_day': 'Date', 'd_turns': 'Turns', 'd_prompts': 'Prompts', 'd_files': 'Result files', 'd_caps': 'Screen captures', 'd_who': 'Sessions', 'd_link': 'results', 'r_files': 'files', 'r_figs': 'figures', 'r_caps': 'captures', 'r_none': 'no results', 'only_res': 'Only prompts with results', 'd_help': 'Each prompt is shown with its answer, the result files that changed, figures and screen captures.',
            'note': 'Internal use only. Prompts, screen captures and result files may hold sensitive data; do not share this folder.',
            'built': 'Built', 'n_events': 'events', 'n_files': 'result files', 'n_versions': 'versions', 'n_screens': 'screen captures',
            'search': 'Search (prompts, answers, file names)', 'all_who': 'All authors', 'all_type': 'All types', 'all_day': 'All dates',
@@ -105,6 +105,22 @@ def main():
     events = sorted(load('events/**/*.jsonl'), key=lambda r: r.get('ts', ''))
     arts = load('artifacts.jsonl')
 
+    turn_info = {}
+    # ---- journal pages (one per day) and their summary table
+    days_table = none_txt = T('none')
+    try:
+        import build_journal
+        summ = build_journal.build()
+        turn_info = dict(build_journal.TURN_INFO)
+        build_journal_index = getattr(build_journal, 'main', None)
+        rows = ''.join(f"<tr><td><a href='days/{esc(x['day'])}.html'><b>{esc(x['day'])}</b> · {T('d_open')}</a></td><td>{x['turns']}</td><td>{x['prompts']}</td>"
+                       f"<td>{x['files']}</td><td>{x['captures']}</td><td>{esc(x['who'])}</td></tr>" for x in reversed(summ))
+        if rows:
+            days_table = (f"<table><tr><th>{T('d_day')}</th><th>{T('d_turns')}</th><th>{T('d_prompts')}</th><th>{T('d_files')}</th>"
+                          f"<th>{T('d_caps')}</th><th>{T('d_who')}</th></tr>{rows}</table>")
+    except Exception as exc:                                # the journal must never break the main page
+        days_table = f"<p class='nocopy'>journal: {esc(exc)}</p>"
+        print('journal pages were NOT rebuilt:', repr(exc))
     # ---- timeline
     tl, prompts, file_writes, turn_no = [], [], {}, {}
     for i, e in enumerate(events):
@@ -138,7 +154,14 @@ def main():
             d0 = e.get('ts', '')[:10]
             n0 = turn_no.get(d0, 0)
             turn_no[d0] = n0 + 1
-            full += f" <a class='tolink' href='days/{esc(d0)}.html#t{n0}'>[{T('d_link')}]</a>"
+            info = turn_info.get((d0, n0))
+            if info and (info['files'] or info['figs'] or info['caps']):
+                parts = [f"{T('r_files')} {info['files']}"] if info['files'] else []
+                parts += [f"{T('r_figs')} {info['figs']}"] if info['figs'] else []
+                parts += [f"{T('r_caps')} {info['caps']}"] if info['caps'] else []
+                full += f" <a class='tolink has' href='days/{esc(d0)}.html#t{n0}'>▶ {' · '.join(parts)}</a>"
+            else:                                          # nothing was produced: dim, but still leads to the turn
+                full += f" <a class='tolink none' href='days/{esc(d0)}.html#t{n0}'>{T('r_none')}</a>"
         w = who(e.get('session_id'))
         tl.append(f"<tr id='e{i}' class='{cls}' data-w='{esc(w)}' data-t='{key or 'x'}' data-d='{esc(e.get('ts', '')[:10])}'>"
                   f"<td>{esc(e.get('ts', '')[:19].replace('T', ' '))}</td><td>{esc(w)}</td><td>{name}</td><td>{full}</td></tr>")
@@ -207,20 +230,6 @@ def main():
         usage = (f"<p>{esc(u.get('generated', '')[:16].replace('T', ' '))} · {T('use_note')}</p><table><tr><th>{T('u_sess')}</th><th>{T('u_agent')}</th>"
                  f"<th>{T('u_model')}</th><th>{T('u_in')}</th><th>{T('u_out')}</th><th>{T('u_cr')}</th><th>{T('u_cw')}</th><th>{T('u_last')}</th></tr>{rows}</table>")
 
-    # ---- journal pages (one per day) and their summary table
-    days_table = none_txt = T('none')
-    try:
-        import build_journal
-        summ = build_journal.build()
-        build_journal_index = getattr(build_journal, 'main', None)
-        rows = ''.join(f"<tr><td><a href='days/{esc(x['day'])}.html'><b>{esc(x['day'])}</b> · {T('d_open')}</a></td><td>{x['turns']}</td><td>{x['prompts']}</td>"
-                       f"<td>{x['files']}</td><td>{x['captures']}</td><td>{esc(x['who'])}</td></tr>" for x in reversed(summ))
-        if rows:
-            days_table = (f"<table><tr><th>{T('d_day')}</th><th>{T('d_turns')}</th><th>{T('d_prompts')}</th><th>{T('d_files')}</th>"
-                          f"<th>{T('d_caps')}</th><th>{T('d_who')}</th></tr>{rows}</table>")
-    except Exception as exc:                                # the journal must never break the main page
-        days_table = f"<p class='nocopy'>journal: {esc(exc)}</p>"
-        print('journal pages were NOT rebuilt:', repr(exc))
     opt = lambda vals: ''.join(f"<option value='{esc(v)}'>{esc(v)}</option>" for v in vals)
     types = ''.join(f"<option value='{k}' data-k='{k}'>{esc(I18N['ko'][k])}</option>" for k in ('prompt', 'answer', 'msg', 'subagent', 'file', 'sys', 'start'))
     kwopt = ''.join(f"<option value='{esc(w)}'>{esc(w)}</option>" for w in kws)
@@ -252,7 +261,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:#f6f8fa;padding:8px}
 .bar input[type=search]{padding:6px 10px;width:300px}.bar select,.bar button{padding:6px 8px}.bar label{white-space:nowrap}
 .nocopy{color:#a55}.note{color:#8a4b00;background:#fff3e0;padding:8px 12px}.cnt{color:#667;font-weight:normal;font-size:12px;margin-left:6px}
 details.grp{margin:6px 0;border:1px solid #dde3ea;border-radius:4px}details.grp>summary{padding:7px 10px;cursor:pointer;font-weight:bold;background:#f4f6f9}
-#t td:nth-child(-n+3){white-space:nowrap}table.art td{font-size:13px}table.art td:first-child{word-break:break-all;min-width:200px}table.art td:nth-child(n+2):nth-child(-n+5){white-space:nowrap}table.art td:nth-child(6){min-width:260px}.otx{color:#445;font-size:12px}a.tolink{font-size:12px;white-space:nowrap}.how{color:#889;font-size:11px}
+#t td:nth-child(-n+3){white-space:nowrap}table.art td{font-size:13px}table.art td:first-child{word-break:break-all;min-width:200px}table.art td:nth-child(n+2):nth-child(-n+5){white-space:nowrap}table.art td:nth-child(6){min-width:260px}.otx{color:#445;font-size:12px}a.tolink{font-size:12px;white-space:nowrap;text-decoration:none;border-radius:10px;padding:0 8px;margin-left:4px}a.tolink.has{background:#1f6fd0;color:#fff;font-weight:bold}a.tolink.none{color:#9aa3ad;border:1px dashed #c7cfda}.how{color:#889;font-size:11px}
 #lb{position:fixed;inset:0;background:rgba(10,14,20,.94);display:none;z-index:9;flex-direction:column;align-items:center;justify-content:center}
 #lb.on{display:flex}#lb img{max-width:94vw;max-height:84vh;width:auto;border:0;cursor:zoom-in}#lb.zoom{overflow:auto;justify-content:flex-start}
 #lb.zoom img{max-width:none;max-height:none;cursor:zoom-out}#lbcap{color:#e6edf5;padding:8px 14px;font-size:13px;text-align:center;word-break:break-all}
@@ -269,7 +278,7 @@ details.grp{margin:6px 0;border:1px solid #dde3ea;border-radius:4px}details.grp>
 <select id="fw"><option value="" data-k="all_who"></option>__WHO__</select>
 <select id="ft"><option value="" data-k="all_type"></option>__TYPES__</select>
 <select id="fd"><option value="" data-k="all_day"></option>__DAYS__</select>
-<label><input type="checkbox" id="nf"> {{hide_files}}</label><button id="rs" data-k="reset"></button><span id="cnt" class="cnt"></span></div>
+<label><input type="checkbox" id="nf"> {{hide_files}}</label><label><input type="checkbox" id="orr"> {{only_res}}</label><button id="rs" data-k="reset"></button><span id="cnt" class="cnt"></span></div>
 <table id="t"><thead><tr><th style="width:140px">{{c_time}}</th><th style="width:90px">{{c_who}}</th><th style="width:100px">{{c_type}}</th><th>{{c_body}}</th></tr></thead><tbody>__TL__</tbody></table>
 <h2 id="img">{{h_img}}</h2><div class="gal">__IMGS__</div>
 <h2 id="scr">{{h_scr}}</h2><div class="gal">__SCR__</div>
@@ -287,12 +296,12 @@ $('lbp').title=M.lb_prev;$('lbn').title=M.lb_next;$('lbx').title=M.lb_close;$('l
 try{localStorage.setItem('rl_lang',lang)}catch(e){}flt()}
 // timeline filters
 var rows=[].slice.call(D.querySelectorAll('#t tbody tr')),txt=rows.map(function(r){return r.textContent.toLowerCase()});
-function flt(){var q=$('q').value.toLowerCase().trim().split(/\s+/).filter(Boolean),w=$('fw').value,t=$('ft').value,d=$('fd').value,nf=$('nf').checked,n=0;
-rows.forEach(function(r,i){var ok=(!w||r.dataset.w===w)&&(!t||r.dataset.t===t)&&(!d||r.dataset.d===d)&&!(nf&&r.dataset.t==='file')&&q.every(function(x){return txt[i].indexOf(x)>=0});
+function flt(){var q=$('q').value.toLowerCase().trim().split(/\s+/).filter(Boolean),w=$('fw').value,t=$('ft').value,d=$('fd').value,nf=$('nf').checked,orr=$('orr').checked,n=0;
+rows.forEach(function(r,i){var ok=(!w||r.dataset.w===w)&&(!t||r.dataset.t===t)&&(!d||r.dataset.d===d)&&!(nf&&r.dataset.t==='file')&&!(orr&&!r.querySelector('a.tolink.has'))&&q.every(function(x){return txt[i].indexOf(x)>=0});
 r.style.display=ok?'':'none';if(ok)n++});$('cnt').textContent=n+' / '+rows.length+' '+(I[lang]||I.ko).shown}
-['q','fw','ft','fd','nf'].forEach(function(i){$(i).addEventListener('input',flt)});
+['q','fw','ft','fd','nf','orr'].forEach(function(i){$(i).addEventListener('input',flt)});
 $('fk').addEventListener('change',function(){if(this.value){$('q').value=this.value;this.value='';flt()}});
-$('rs').onclick=function(){$('q').value='';$('fw').value=$('ft').value=$('fd').value='';$('nf').checked=false;flt()};
+$('rs').onclick=function(){$('q').value='';$('fw').value=$('ft').value=$('fd').value='';$('nf').checked=false;$('orr').checked=false;flt()};
 // result files: search + expand/collapse; jump to the originating prompt
 var groups=[].slice.call(D.querySelectorAll('details.grp'));
 $('aq').addEventListener('input',function(){var q=this.value.toLowerCase().trim();groups.forEach(function(g){var any=false;
