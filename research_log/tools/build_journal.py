@@ -15,7 +15,7 @@ IMG_EXT = ('.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp')
 I18N = {
     'ko': {'j_title': '작업 일지', 'j_all': '전체 일지', 'j_back': '← 전체 기록(타임라인)', 'j_prev': '← 이전 날', 'j_next': '다음 날 →',
            'j_summary': '하루 요약', 'j_turns': '차례', 'j_prompts': '지시', 'j_files': '바뀐 결과 파일', 'j_figs': '그림', 'j_caps': '화면 캡처',
-           'j_sessions': '세션', 'j_report': '일일 보고서', 'j_search': '검색어 (지시, 답변, 파일 이름)', 'j_allwho': '작성자 전체',
+           'j_sessions': '세션', 'j_report': '일일 보고서', 'j_report_page': '보고서만 따로 보기', 'j_noreport': '이 날의 일일 보고서가 아직 없습니다. Claude에게 /research-log 라고 입력하면 요약, 결정, 미완성 작업, 다음 할 일을 정리해 줍니다.', 'j_unanswered': '답변 기록 없이 끝난 지시', 'j_search': '검색어 (지시, 답변, 파일 이름)', 'j_allwho': '작성자 전체',
            'j_only': '결과가 있는 차례만', 'j_userprompts': '내가 입력한 지시만', 'j_shown': '표시',
            'j_answer': '답변', 'j_sub': '하위 에이전트 결과', 'j_results': '이 차례의 결과', 'j_written': '직접 쓴 파일',
            'j_changed': '이 시간에 바뀐 결과 파일', 'j_bytime': '시각 기준', 'j_recorded': '기록', 'j_versions': '버전',
@@ -25,7 +25,7 @@ I18N = {
            'lb_help': '← → 이동, Home/End 처음·끝, Esc 닫기, 그림 클릭 = 원래 크기', 'j_to_turn': '이 차례로 이동', 'j_time_note': '여러 세션이 동시에 일하면 다른 세션의 결과가 섞일 수 있습니다'},
     'en': {'j_title': 'Work journal', 'j_all': 'All journals', 'j_back': '← Full log (timeline)', 'j_prev': '← Previous day', 'j_next': 'Next day →',
            'j_summary': 'Day summary', 'j_turns': 'turns', 'j_prompts': 'prompts', 'j_files': 'result files changed', 'j_figs': 'figures', 'j_caps': 'screen captures',
-           'j_sessions': 'sessions', 'j_report': 'Daily report', 'j_search': 'Search (prompts, answers, file names)', 'j_allwho': 'All authors',
+           'j_sessions': 'sessions', 'j_report': 'Daily report', 'j_report_page': 'report only', 'j_noreport': 'No daily report for this day yet. Type /research-log in Claude Code to have the summary, decisions, unfinished work and next steps written.', 'j_unanswered': 'Prompts that ended without a recorded answer', 'j_search': 'Search (prompts, answers, file names)', 'j_allwho': 'All authors',
            'j_only': 'Only turns with results', 'j_userprompts': 'Only prompts I typed', 'j_shown': 'shown',
            'j_answer': 'Answer', 'j_sub': 'Subagent result', 'j_results': 'Results of this turn', 'j_written': 'Files written directly',
            'j_changed': 'Result files changed during this turn', 'j_bytime': 'by time', 'j_recorded': 'recorded', 'j_versions': 'versions',
@@ -37,41 +37,99 @@ I18N = {
 T = lambda k: f"<span data-k='{k}'>{esc(I18N['ko'][k])}</span>"
 
 
-def md_to_html(text):
-    """Small Markdown subset for daily reports: headings, bullets, tables, bold, code. Everything is escaped first."""
-    inline = lambda s: re.sub(r'`([^`]+)`', r'<code>\1</code>', re.sub(r'\*\*([^*]+)\*\*', r'<b>\1</b>', esc(s)))
-    out, mode = [], None
+SECTION_STYLE = [  # heading keyword -> css class (first match wins)
+    (('미완성', '미완료', '진행 중', '대기', '막힌', 'unfinished', 'open', 'in progress', 'pending', 'blocked'), 'sec-open'),
+    (('질문', '정해', '기다리', '확인이 필요', 'question', 'waiting', 'needs decision'), 'sec-ask'),
+    (('결정', 'decision'), 'sec-done'),
+    (('다음', 'next', 'todo', '할 일'), 'sec-next'),
+    (('검증', '한계', '주의', '위험', 'verif', 'risk', 'caveat', 'limit'), 'sec-warn'),
+]
 
-    def close():
-        nonlocal mode
-        if mode:
-            out.append('</ul>' if mode == 'ul' else '</table>')
-            mode = None
+
+def md_to_html(text):
+    """Markdown subset for daily reports: headings, nested bullets, numbered lists, task boxes (- [ ] / - [x]),
+    tables, bold, code, links. Everything is escaped first. Each '## ' section becomes a card; sections whose
+    heading mentions unfinished work, questions, decisions or next steps get their own colour."""
+    def inline(s):
+        s = esc(s)
+        s = re.sub(r'`([^`]+)`', r'<code>\1</code>', s)
+        s = re.sub(r'\*\*([^*]+)\*\*', r'<b>\1</b>', s)
+        return re.sub(r'\[([^\]]+)\]\(((?:https?://|\.\.?/|[\w./\-]+\.(?:md|html|csv|xlsx|png))[^)\s]*)\)', r'<a href="\2">\1</a>', s)
+    out, stack, table, open_sec = [], [], False, False
+
+    def close_lists(depth=0):
+        while len(stack) > depth:
+            out.append('</li></%s>' % stack.pop())
+
+    def close_table():
+        nonlocal table
+        if table:
+            out.append('</table>'); table = False
     for line in text.splitlines():
         s = line.strip()
+        m = re.match(r'^(\s*)([-*]|\d+[.)])\s+(.*)$', line)
         if not s:
-            close()
-        elif s.startswith('#'):
-            close()
-            n = min(len(s) - len(s.lstrip('#')), 4)
-            out.append(f'<h{n + 2}>{inline(s.lstrip("#").strip())}</h{n + 2}>')
-        elif s.startswith(('- ', '* ')):
-            if mode != 'ul':
-                close(); out.append('<ul>'); mode = 'ul'
-            out.append(f'<li>{inline(s[2:])}</li>')
+            close_table()
+            continue
+        if s.startswith('#'):
+            close_lists(); close_table()
+            n = len(s) - len(s.lstrip('#'))
+            title = s.lstrip('#').strip()
+            if n <= 2:
+                if open_sec:
+                    out.append('</section>')
+                cls = next((c for keys, c in SECTION_STYLE if any(k in title.lower() for k in keys)), '') if n == 2 else 'sec-title'
+                out.append(f'<section class="rsec {cls}"><h{n + 2}>{inline(title)}</h{n + 2}>')
+                open_sec = True
+            else:
+                out.append(f'<h5>{inline(title)}</h5>')
+        elif m:
+            close_table()
+            depth = len(m.group(1).replace('\t', '  ')) // 2 + 1
+            kind = 'ol' if m.group(2)[0].isdigit() else 'ul'
+            if depth > len(stack):
+                while depth > len(stack):
+                    out.append(f'<{kind}><li>'); stack.append(kind)
+            else:
+                close_lists(depth)
+                out.append('</li><li>')
+            item = m.group(3)
+            box = re.match(r'^\[( |x|X)\]\s+(.*)$', item)
+            if box:
+                done = box.group(1) != ' '
+                out.append(f'<span class="box {"done" if done else "todo"}">{"✔" if done else "☐"}</span> ' + inline(box.group(2)))
+            else:
+                out.append(inline(item))
         elif s.startswith('|') and s.endswith('|'):
+            close_lists()
             cells = [c.strip() for c in s[1:-1].split('|')]
             if all(re.fullmatch(r':?-{2,}:?', c) for c in cells):
                 continue
-            if mode != 'table':
-                close(); out.append('<table class="md">'); mode = 'table'
-                out.append('<tr>' + ''.join(f'<th>{inline(c)}</th>' for c in cells) + '</tr>')
+            if not table:
+                out.append('<table class="md"><tr>' + ''.join(f'<th>{inline(c)}</th>' for c in cells) + '</tr>'); table = True
             else:
                 out.append('<tr>' + ''.join(f'<td>{inline(c)}</td>' for c in cells) + '</tr>')
         else:
-            close(); out.append(f'<p>{inline(s)}</p>')
-    close()
+            close_lists(); close_table()
+            out.append(f'<p>{inline(s)}</p>')
+    close_lists(); close_table()
+    if open_sec:
+        out.append('</section>')
     return '\n'.join(out)
+
+
+REPORT_CSS = """.rsec{background:#fff;border:1px solid #dde3ea;border-left:5px solid #9fb0c6;border-radius:6px;padding:8px 16px 10px;margin:10px 0}
+.rsec h3,.rsec h4{margin:4px 0 6px}.rsec.sec-title{border-left-color:#1f2a3a;background:#f4f6f9}.rsec.sec-open{border-left-color:#e08a00;background:#fff8ec}
+.rsec.sec-ask{border-left-color:#c0392b;background:#fff3f1}.rsec.sec-done{border-left-color:#1e9e63;background:#f1fbf5}
+.rsec.sec-next{border-left-color:#2a78d6;background:#f1f6fe}.rsec.sec-warn{border-left-color:#8a78d6;background:#f6f4fd}
+.rsec ul,.rsec ol{margin:4px 0;padding-left:22px}.rsec li{margin:2px 0}.box{font-weight:bold}.box.todo{color:#c26a00}.box.done{color:#1e9e63}
+table.md{border-collapse:collapse;margin:8px 0;background:#fff}table.md td,table.md th{border:1px solid #dde3ea;padding:4px 8px;text-align:left;vertical-align:top}
+table.md th{background:#eef2f7}code{background:#eef2f7;padding:0 3px;border-radius:3px}"""
+
+REPORT_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>__DAY__ · daily report</title>
+<style>body{font:15px/1.6 'Malgun Gothic','Segoe UI',sans-serif;max-width:980px;margin:24px auto;padding:0 20px;color:#1c2430;background:#f3f5f8}
+a{color:#1f4f8f}.nav{margin-bottom:10px}@media print{body{background:#fff}.nav{display:none}}__CSS__</style></head>
+<body><div class="nav"><a href="../days/__DAY__.html">← __DAY__ journal</a> · <a href="../index.html">index</a></div>__BODY__</body></html>"""
 
 
 def collect():
@@ -224,14 +282,25 @@ def build():
                         f"<img loading='lazy' src='../{esc(s['rel'])}'></a><figcaption>{esc(s['time'][:5])} {esc(s['tag'])} {esc(s['who'])}</figcaption></figure>"))
         gal.sort(key=lambda x: x[0])
         rpt = os.path.join(LOG, 'daily_reports', day + '.md')
-        report = f"<details class='report' open><summary>{T('j_report')}</summary>{md_to_html(open(rpt, encoding='utf-8').read())}</details>" if os.path.exists(rpt) else ''
+        report = ''
+        if os.path.exists(rpt):
+            body = md_to_html(open(rpt, encoding='utf-8').read())
+            report = (f"<details class='report' open><summary>{T('j_report')} <a class='meta' href='../daily_reports/{esc(day)}.html'>[{T('j_report_page')}]</a></summary>{body}</details>")
+            open(os.path.join(LOG, 'daily_reports', day + '.html'), 'w', encoding='utf-8').write(
+                REPORT_PAGE.replace('__CSS__', REPORT_CSS).replace('__DAY__', esc(day)).replace('__BODY__', body))
+        else:
+            report = f"<div class='noreport'>{T('j_noreport')}</div>"
+        unanswered = [(i, t) for i, t in enumerate(dturns) if t['kind'] == 'prompt' and not t['answers']]
+        if unanswered:
+            report += (f"<div class='auto'><b>{T('j_unanswered')}</b> ({len(unanswered)}): " + ' · '.join(
+                f"<a href='#t{i}' class='tj'>{esc(t['start'][11:16])} {esc(t['who'])}</a>" for i, t in unanswered[:30]) + '</div>')
         whos = sorted({t['who'] for t in dturns})
         nprompt = sum(t['kind'] == 'prompt' for t in dturns)
         stats = (f"{T('j_turns')} {len(dturns)} · {T('j_prompts')} {nprompt} · {T('j_files')} {len({p for p, _ in versions})} · "
                  f"{T('j_figs')} {sum(1 for p, v in versions if p.lower().endswith(IMG_EXT))} · {T('j_caps')} {len(dscreens)} · {T('j_sessions')} {esc(', '.join(whos))}")
         prev_l = f"<a href='{days[di - 1]}.html'>{T('j_prev')}</a>" if di else ''
         next_l = f"<a href='{days[di + 1]}.html'>{T('j_next')}</a>" if di + 1 < len(days) else ''
-        page = (PAGE.replace('__TITLE__', esc(title)).replace('__DAY__', esc(day)).replace('__LANG__', lang)
+        page = (PAGE.replace('__RCSS__', REPORT_CSS).replace('__TITLE__', esc(title)).replace('__DAY__', esc(day)).replace('__LANG__', lang)
                 .replace('__I18N__', json.dumps(I18N, ensure_ascii=False)).replace('__STATS__', stats).replace('__PREV__', prev_l).replace('__NEXT__', next_l)
                 .replace('__WHO__', ''.join(f"<option value='{esc(w)}'>{esc(w)}</option>" for w in whos)).replace('__REPORT__', report)
                 .replace('__CARDS__', ''.join(cards)).replace('__GAL__', ''.join(g for _, g in gal) or T('j_noresult')))
@@ -256,8 +325,8 @@ PAGE = r"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>__D
 main{max-width:1180px;margin:0 auto;padding:16px 24px 60px}.note{color:#8a4b00;background:#fff3e0;padding:8px 12px;margin:0 0 12px}
 .stats{color:#445;margin:6px 0 14px}.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0 16px}
 .bar input[type=search]{padding:6px 10px;width:300px}.bar select{padding:6px}.cnt{color:#667;font-size:12px}
-details.report{background:#fff;border:1px solid #dde3ea;border-radius:6px;padding:10px 16px;margin-bottom:16px}
-details.report>summary{font-weight:bold;cursor:pointer}table.md{border-collapse:collapse;margin:8px 0}table.md td,table.md th{border:1px solid #dde3ea;padding:4px 8px;text-align:left}
+details.report{background:transparent;margin-bottom:16px}.noreport,.auto{background:#fff;border:1px dashed #c7cfda;border-radius:6px;padding:8px 14px;margin:0 0 12px;color:#556}.auto a{white-space:nowrap}__RCSS__
+details.report>summary{font-weight:bold;cursor:pointer;font-size:16px}
 .turn{background:#fff;border:1px solid #dde3ea;border-left:5px solid #e0a100;border-radius:6px;margin:0 0 14px;padding:10px 16px}
 .turn.k-msg{border-left-color:#8a78d6}.turn.k-sys{border-left-color:#aab3bf}.turn.hit{outline:3px solid #e08a00}
 .turn header{display:flex;gap:10px;align-items:baseline;margin-bottom:6px}.time{font-weight:bold;font-size:15px}.who{font-weight:bold;color:#1f4f8f}
@@ -308,6 +377,7 @@ if(e.key==='ArrowRight'||e.key===' '){e.preventDefault();show(k+1)}else if(e.key
 else if(e.key==='Home'){show(0)}else if(e.key==='End'){show(set.length-1)}else if(e.key==='Escape'){L.classList.remove('on')}});
 $('lang').addEventListener('change',function(){setLang(this.value)});
 var saved=null;try{saved=localStorage.getItem('rl_lang')}catch(e){}setLang(saved||'__LANG__');
+D.querySelectorAll('a.tj').forEach(function(a){a.addEventListener('click',function(){hit(a.getAttribute('href').slice(1))})});
 if(location.hash&&location.hash.indexOf('#t')===0)hit(location.hash.slice(1));})();</script></body></html>"""
 
 INDEX = r"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>__TITLE__</title>

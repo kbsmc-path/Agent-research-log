@@ -130,6 +130,17 @@ The journal answers "what did I ask, what came back, and what did it produce?" f
 - From the main page, each prompt in the timeline has a `[results]` link to its turn in the journal.
 - Rebuild by hand: `python Research_Log\tools\build_journal.py` (it also runs whenever `build_index.py` runs).
 
+## The daily report
+
+Prompts, answers, files and screenshots are recorded automatically. **What was decided and what is still unfinished is not** – that needs someone to read the day and write it down. That is the daily report.
+
+- **Who writes it:** the agent, when you type `/research-log` in Claude Code (or `/research-log 2026-01-15` for another day). It reads the day's log and writes `Research_Log/daily_reports/<date>.md` with fixed sections: one-line summary, what was asked, who did what, main results, decisions (`- [x]`), **unfinished work** (`- [ ]`, with owner and what it is waiting for), questions waiting for you, what was and was not verified, next steps. Unfinished items of the previous report are carried over until they are done.
+- **How it is shown:** as HTML at the top of that day's journal page and as a standalone page `daily_reports/<date>.html` (printable). Each section is a card; unfinished work, open questions, decisions and next steps have their own colours, and task boxes are shown as ☐ / ✔.
+- **Is it made by a hook?** No. A hook can only run a command, it cannot judge what is finished. The hooks record the raw material; the report is written on request.
+- **When to make it:** at the end of the working day is best; also after a large step, before closing a session, or before a long conversation is compacted.
+- **Reminder:** when a session starts and the last working day has prompts but no report, the SessionStart hook tells the agent so, and the agent offers to write it. Turn this off with `"remind_daily_report": false` in `config.json`.
+- Without a report the journal still works: it shows a note that the report is missing and lists the prompts that ended without a recorded answer.
+
 ## The viewer (`index.html`)
 
 Sections, top to bottom: journal by day (links to the daily pages), timeline, figures, screen captures, daily reports, token usage, result files (the longest list, kept last).

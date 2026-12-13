@@ -52,6 +52,22 @@ with tempfile.TemporaryDirectory(prefix='rlk test ') as proj:           # path w
     jh = open(jp, encoding='utf-8').read() if os.path.exists(jp) else ''
     check('journal shows the prompt as a turn', "class='turn" in jh and 'hello' in jh)
     check('main page links each prompt to its journal turn', f"days/{day}.html#t0" in html)
+    # a previous working day without a report -> reminder at session start; with a report -> silent
+    import datetime as _dt
+    yday = (_dt.date.today() - _dt.timedelta(days=1)).isoformat()
+    os.makedirs(os.path.join(proj, 'Research_Log', 'events', yday))
+    open(os.path.join(proj, 'Research_Log', 'events', yday, 's0.jsonl'), 'w').write(json.dumps({'ts': yday + 'T10:00:00+00:00', 'event': 'UserPromptSubmit', 'session_id': 's0', 'prompt': 'old'}) + '\n')
+    start = json.dumps({'hook_event_name': 'SessionStart', 'session_id': 's2', 'source': 'startup'})
+    r1 = run([os.path.join(tools, 'log_event.py')], start)
+    check('session start reminds about a missing daily report', 'additionalContext' in r1.stdout and yday in r1.stdout)
+    os.makedirs(os.path.join(proj, 'Research_Log', 'daily_reports'), exist_ok=True)
+    open(os.path.join(proj, 'Research_Log', 'daily_reports', yday + '.md'), 'w', encoding='utf-8').write('# r\n## 미완성 작업\n- [ ] one\n- [x] two\n')
+    r2 = run([os.path.join(tools, 'log_event.py')], start)
+    check('no reminder once the report exists', not r2.stdout.strip())
+    run([os.path.join(tools, 'build_index.py')])
+    rh = os.path.join(proj, 'Research_Log', 'daily_reports', yday + '.html')
+    rtxt = open(rh, encoding='utf-8').read() if os.path.exists(rh) else ''
+    check('daily report rendered as HTML with task boxes', 'sec-open' in rtxt and 'box todo' in rtxt and 'box done' in rtxt)
     check('usage summary runs', run([os.path.join(tools, 'usage_summary.py')]).returncode == 0)
     check('codex import runs (no sessions for this folder)', run([os.path.join(tools, 'import_codex.py')]).returncode == 0)
     check('watch --once runs', run([os.path.join(tools, 'watch.py'), '--once', '--no-capture']).returncode == 0)

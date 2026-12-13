@@ -21,5 +21,6 @@
   "capture_enabled": true,
   "capture_min_interval_sec": 3,
   "capture_window_process": "WindowsTerminal",
-  "session_labels": {}
+  "session_labels": {},
+  "remind_daily_report": true
 }

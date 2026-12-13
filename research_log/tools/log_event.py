@@ -34,6 +34,30 @@ def last_assistant_text(path, cap=6000):
     return None
 
 
+def report_reminder(now):
+    """If the most recent earlier working day has prompts but no daily report, say so (once per session start)."""
+    try:
+        cfg = json.load(open(os.path.join(ROOT, 'config.json'), encoding='utf-8'))
+        if not cfg.get('remind_daily_report', True):
+            return None
+        today = now.strftime('%Y-%m-%d')
+        days = sorted(d for d in os.listdir(os.path.join(ROOT, 'events')) if d < today and len(d) == 10)
+        if not days:
+            return None
+        day = days[-1]
+        if os.path.exists(os.path.join(ROOT, 'daily_reports', day + '.md')):
+            return None
+        has_prompt = any('"UserPromptSubmit"' in open(os.path.join(ROOT, 'events', day, f), encoding='utf-8').read()
+                         for f in os.listdir(os.path.join(ROOT, 'events', day)) if f.endswith('.jsonl'))
+        if not has_prompt:
+            return None
+        return (f'Research log: there is no daily report for {day} (the last working day with recorded prompts). '
+                f'Before starting new work, offer to run the research-log skill for {day} so that the summary, '
+                'decisions, unfinished work and next steps are written to Research_Log/daily_reports/.')
+    except Exception:
+        return None
+
+
 def spawn(args):
     flags = 0x08000000 | 0x00000200 if os.name == 'nt' else 0  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
     subprocess.Popen(args, creationflags=flags, stdin=subprocess.DEVNULL,
@@ -63,6 +87,10 @@ def main():
     elif ev == 'SessionStart':
         rec['source'] = d.get('source')
         rec['model'] = d.get('model')
+        remind = report_reminder(now)
+        if remind:                                         # shown to the agent as context at session start
+            print(json.dumps({'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': remind}},
+                             ensure_ascii=True))
     day = os.path.join(ROOT, 'events', now.strftime('%Y-%m-%d'))
     os.makedirs(day, exist_ok=True)
     with open(os.path.join(day, sid + '.jsonl'), 'a', encoding='utf-8') as f:
