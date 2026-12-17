@@ -242,7 +242,7 @@ Sections, top to bottom: journal by day (links to the daily pages), timeline, fi
 - The running mitosis clustering tool (its title pattern was taken from the tool's code).
 - How faithfully the agent records milestones during long real work (in a short real Claude Code session, command records, failed commands and the milestone reminder did work).
 - After installing, first check that one command and one QuPath picture show up in the flow.
-- Known limit: a figure made by a background job after the answer has no card in the flow (it is in the picture section at the bottom of the journal).
+- Background jobs: when one ends, the flow gets a "Background job ended" card with its figures, linked to the prompt that started it. Limits: figures are saved only after the job has ended (or at the next answer), not while it runs; unless the command names the file, the figure is linked by time; if another turn was working as well, it is marked as possibly belonging to that one; a job detached by the shell (`nohup`, `&`, `Start-Process`) has no recorded end, so its figures stay with the prompt that started it for up to a day. Jobs recorded before this version are not linked.
 
 ## Troubleshooting
 

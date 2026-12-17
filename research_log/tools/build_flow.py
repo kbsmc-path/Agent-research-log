@@ -87,20 +87,13 @@ def report_of(day):
 OUTPUT = re.compile(r'(?:(?:^|\s)--?(?:o|out|output|outfile|out[_-]\w+|output[_-]\w+|save|save[_-]\w+|dest|to)(?:\s+|=)|>\s*)["\']?$', re.I)
 
 
-def named_in(name, text):
-    """Places where this file name occurs in the text as a whole name: [(folder part, position)]."""
-    if name not in text:
-        return []
-    return [(m.group(1), m.start()) for m in re.finditer(r'([^\s"\'`=,;()<>|]{0,300})(?<![A-Za-z0-9_\-.])' + re.escape(name) + r'(?![A-Za-z0-9_\-]|\.[A-Za-z0-9])', text)]
-
-
 def producer(text, when, made):
     """Earlier turns that made a file this text uses, as [(turn, file name, certain)]. `made` is
     {base name: [(written at, turn, path, certain)]}. Only versions written before `when` count. A bare name links only if one
     path has it; a name with folders (or after `cd folder`) must fit the path; the target of --out or > is not a use."""
     out = []
     for name, rows in made.items():
-        for folder, pos in named_in(name, text):
+        for folder, pos in bj.named_in(name, text):
             if OUTPUT.search(text[max(0, pos - 60):pos]):
                 continue
             folder = folder.replace('\\', '/')
@@ -125,13 +118,14 @@ def day_data(day, cfg, turns, by, screens, who, marks):
     out, steps = [], []
     for i, t in enumerate(dturns):
         shared = lambda p, v: (p, v.get('modified') or v.get('ts')) in t['shared']
-        said = '\n'.join(c['cmd'] for c in t['cmds'])       # 'sure': written by a file tool, or named in one of the turn's own commands
-        sure = lambda p, v, direct: direct or (not shared(p, v) and bool(named_in(os.path.basename(p), said)))
+        bg = lambda p, v: (p, v.get('modified') or v.get('ts')) in t['bg']
+        said = '\n'.join([c['cmd'] for c in t['cmds']] + ([t['job']['cmd']] if t['kind'] == 'job' else []))       # 'sure': written by a file tool, or named in one of the turn's own commands
+        sure = lambda p, v, direct: direct or (not shared(p, v) and bool(bj.named_in(os.path.basename(p), said)))
         files = [{'path': p, 'shared': shared(p, v), 'at': (v.get('modified') or v.get('ts', ''))[:19], 'ts': (v.get('modified') or v.get('ts', ''))[11:19], 'size': v.get('size', 0), 'copy': v.get('copy'),
-                  'n': len(by.get(p, [])), 'direct': direct, 'img': bool(is_img(p) and v.get('copy')), 'sure': sure(p, v, direct)} for p, v, direct in t['changed']]
+                  'n': len(by.get(p, [])), 'direct': direct, 'img': bool(is_img(p) and v.get('copy')), 'sure': sure(p, v, direct), 'bg': bg(p, v)} for p, v, direct in t['changed']]
         known = {f['path'].lower() for f in files}
         wrote = {w: ts[:19] for ts, w in t['writes']}
-        files += [{'path': w, 'shared': False, 'at': wrote.get(w, ''), 'ts': '', 'size': None, 'copy': None, 'n': 0, 'direct': True, 'img': False, 'sure': True}
+        files += [{'path': w, 'shared': False, 'at': wrote.get(w, ''), 'ts': '', 'size': None, 'copy': None, 'n': 0, 'direct': True, 'img': False, 'sure': True, 'bg': False}
                   for w in dict.fromkeys(t['written']) if w.lower() not in known]
         end = max(t['last'], t['stopped'] or '')
         out.append({'i': i, 'sid': t['sid'], 'who': t['who'], 'kind': t['kind'], 'start': t['start'][:19], 'last': end[:19],
@@ -139,6 +133,8 @@ def day_data(day, cfg, turns, by, screens, who, marks):
                     'answers': [{'ts': ts[11:19], 'text': cut(a, 8000)} for ts, a in t['answers']],
                     'subs': [{'ts': ts[11:19], 'text': cut(a, 3000)} for ts, a in t['subs']],
                     'cmds': [{'ts': c['ts'][11:19], 'desc': c['desc'], 'cmd': cut(c['cmd'], 1200), 'failed': c['failed'], 'error': c['error']} for c in t['cmds']],
+                    'jobs': [{'start': j['start'][:19], 'end': (j['end'] or '')[:19], 'status': j['status'], 'desc': j['desc'] or headline(j['cmd']), 'tracked': j['tracked']} for j in t['jobs']],
+                    'status': t['job']['status'] if t['kind'] == 'job' else '',
                     'sent': [{'ts': s['ts'][11:19], 'to': s['to'], 'text': s['text']} for s in t['sent']],
                     'files': files[:200], 'nfiles': len({f['path'] for f in files}),
                     'caps': [{'src': s['rel'], 'at': s['day'] + 'T' + s['time'], 'ts': s['time'], 'tag': s['app'] or s['tag'], 'app': bool(s['app']), 'note': s['note']} for s in t['caps']]})
@@ -166,10 +162,21 @@ def day_data(day, cfg, turns, by, screens, who, marks):
     have = {s['turn'] for s in steps}
     for t in out:                                           # big turns nobody summarised
         mins = bj.minutes(t['start'], t['last'])
-        imgs = list({f['path']: {'src': f['copy'], 'cap': f['path'], 'shared': f['shared'], 'sure': f['sure']} for f in t['files'] if f['img']}.values())
-        if t['i'] in have or t['kind'] == 'sys' or not (imgs or t['nfiles'] >= auto.get('auto_files', 3) or mins >= auto.get('auto_minutes', 15)):
+        pics = {f['path']: f for f in t['files'] if f['img']}
+        fig = lambda f: {'src': f['copy'], 'cap': f['path'], 'shared': f['shared'], 'sure': f['sure'], 'bg': f['bg']}
+        imgs = [fig(f) for f in pics.values()]
+        if t['i'] in have:                                  # summarised, but figures of a background job are missing from it
+            mine = sorted((s for s in steps if s['turn'] == t['i']), key=lambda s: s['ts'])
+            shown = {g['src'] for s in mine for g in s['figs']}
+            left = [f for f in pics.values() if f['bg'] and f['copy'] not in shown]
+            for f in (f for f in left if f['at'] <= mine[-1]['ts']):
+                next(s for s in mine if s['ts'] >= f['at'])['figs'].append(fig(f))
+            imgs = [fig(f) for f in left if f['at'] > mine[-1]['ts']]
+            if not imgs:
+                continue
+        elif t['kind'] == 'sys' or not (imgs or t['nfiles'] >= auto.get('auto_files', 3) or mins >= auto.get('auto_minutes', 15)):
             continue
-        steps.append({'id': f"a{t['sid'][:8]}{t['start'][11:].replace(':', '')}", 'ts': t['last'], 'turn': t['i'], 'sid': t['sid'], 'who': t['who'],
+        steps.append({'id': f"a{t['sid'][:8]}{t['start'][11:].replace(':', '')}", 'ts': max([t['last']] + [f['at'] for f in t['files'] if f['bg']]), 'turn': t['i'], 'sid': t['sid'], 'who': t['who'],
                       'kind': 'step', 'status': 'done' if t['stopped'] else 'doing', 'title': t['title'], 'next': '', 'auto': True,
                       'summary': gist(t['answers'][-1]['text']) if t['answers'] else '', 'files': list(dict.fromkeys(f['path'] for f in t['files']))[:12], 'figs': imgs[:6]})
     for s in steps:                                         # app captures taken during the step's turn, up to the step
@@ -197,7 +204,7 @@ def day_data(day, cfg, turns, by, screens, who, marks):
                 e['names'].append(label)
     named = {n: r for n, r in made.items() if len(n) >= 6}
     for t in out:
-        texts = [(t['start'], t['prompt'])] + [(c['ts'][:19], c['cmd']) for c in dturns[t['i']]['cmds']]
+        texts = [(t['start'], t['prompt'])] * (t['kind'] != 'job') + [(c['ts'][:19], c['cmd']) for c in dturns[t['i']]['cmds']]
         for when, text in texts:
             for a, name, sure in producer(text, when, named):
                 link(a, t['i'], 'file', name, sure)
@@ -211,6 +218,11 @@ def day_data(day, cfg, turns, by, screens, who, marks):
                    any(s['ts'][:19] <= t['start'] and same_message(s['text'], t['prompt']) for s in d['sent'])]
             if src:
                 link(src[-1]['i'], t['i'], 'msg', src[-1]['who'])
+    place = {d['n']: i for i, d in enumerate(dturns)}
+    for d in dturns:                                        # from the turn that started a background job to the card of its end
+        for j in d['jobs']:
+            if j['card'] in place:
+                link(place[d['n']], place[j['card']], 'job', j['desc'] or headline(j['cmd']))
     sessions = []
     for t in out:
         if t['sid'] not in [s['sid'] for s in sessions]:

@@ -177,6 +177,7 @@ def main():
         rec['agent_type'] = d.get('agent_type')
     if ev == 'UserPromptSubmit':
         rec['prompt'] = redact(d.get('prompt'))
+        rec['prompt_id'] = d.get('prompt_id')              # a notification that arrives in mid-turn has the id of that turn
     elif ev in ('PostToolUse', 'PreToolUse'):
         ti = d.get('tool_input') or {}
         rec['tool_name'] = d.get('tool_name')
@@ -195,8 +196,14 @@ def main():
                 return
             rec['command'] = redact(str(ti['command']))[:2000]
             rec['description'] = redact(str(ti.get('description') or ''))[:300]
+            res = d.get('tool_response')
+            job = res.get('backgroundTaskId') if isinstance(res, dict) else None
+            if job:                                        # goes on in the background; its end is reported under the same id
+                rec['job'] = str(job)
     elif ev in ('Stop', 'SubagentStop'):
         rec['response'] = redact(d.get('last_assistant_message') or last_assistant_text(d.get('transcript_path') or ''))
+        if ev == 'Stop' and isinstance(d.get('background_tasks'), list):
+            rec['running'] = [str(b.get('id')) for b in d['background_tasks'] if isinstance(b, dict)]
     elif ev == 'SessionStart':
         rec['source'] = d.get('source')
         rec['model'] = d.get('model')

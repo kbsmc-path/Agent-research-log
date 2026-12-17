@@ -223,6 +223,40 @@ with tempfile.TemporaryDirectory(prefix='rlk test ') as proj:           # path w
     check('a capture belongs to one turn only', [len(t['caps']) for t in d['turns']] == [0, 1])
     d = scene(D1, [ask('09:00', 'a', 'x'), ('09:10', 'a', S, {'response': 'started'}), bash('09:20', 'a', 'python more.py')])
     check('work after an answer counts as busy', d['turns'][0]['stopped'] is False)
+    # ---- background jobs: figures that appear after the answer
+    note = lambda t, s, job, st='completed', **k: (t, s, P, {'prompt': f'<task-notification>\n<task-id>{job}</task-id>\n<status>{st}</status>\n<summary>Background command "x" {st}</summary>\n</task-notification>', **k})
+    bgjob = lambda t, s, c, job: (t, s, U, {'tool_name': 'Bash', 'command': c, 'description': 'long run', 'job': job})
+    owners = lambda d: [(t['kind'], [(f['path'], f['shared'], f['bg']) for f in t['files']]) for t in d['turns']]
+    png, run_it = 'outputs/umap.png', [ask('09:00', 'a', 'run it'), bgjob('09:01', 'a', 'python long.py', 'j1'), ('09:02', 'a', S, {'response': 'started', 'running': ['j1']})]
+    d = scene(D1, run_it + [note('11:00', 'a', 'j1'), ('11:02', 'a', S, {'response': 'six clusters', 'running': []})], [('10:30', png)])
+    check('figure of a background job is on the card of its end', owners(d) == [('prompt', []), ('job', [(png, False, True)])])
+    check('... which is linked to the turn that started it', [(e['a'], e['b'], e['names']) for e in d['edges'] if e['kind'] == 'job'] == [(0, 1, ['long run'])])
+    check('... and is in the big picture as well', [(s['turn'], len(s['figs'])) for s in d['steps']] == [(1, 1)])
+    jh = open(os.path.join(ld, 'days', D1 + '.html'), encoding='utf-8').read() if not run([os.path.join(tools, 'build_index.py')]).returncode else ''
+    check('journal shows it too, and the timeline leads there', "k-job' id='t1'" in jh and f"days/{D1}.html#t1" in open(os.path.join(ld, 'index.html'), encoding='utf-8').read())
+    d = scene(D1, run_it, [('10:30', png)])
+    check('end never reported: the figure stays with the turn that started the job', owners(d) == [('prompt', [(png, False, True)])] and d['steps'][0]['ts'][11:16] == '10:30')
+    d = scene(D1, run_it + [ask('10:00', 'a', 'other work'), bash('10:29', 'a', 'python other.py'), ('10:40', 'a', S, {'running': ['j1']}), note('11:00', 'a', 'j1'), ('11:02', 'a', S, {})], [('10:30', png)])
+    check('another turn was working as well: marked, not claimed', owners(d) == [('prompt', []), ('prompt', [(png, True, False)]), ('job', [(png, True, True)])])
+    d = scene(D1, run_it + [ask('10:00', 'a', 'a question'), ('10:40', 'a', S, {'response': 'an answer', 'running': ['j1']}), note('11:00', 'a', 'j1'), ('11:02', 'a', S, {})], [('10:30', png)])
+    check('a turn that only talked did not make the figure', owners(d) == [('prompt', []), ('prompt', []), ('job', [(png, False, True)])])
+    d = scene(D1, [ask('09:00', 'a', 'run'), bgjob('09:01', 'a', 'python long.py --out outputs/umap.png', 'j1'), ('09:02', 'a', S, {}), ask('10:00', 'b', 'other'), bash('10:29', 'b', 'python other.py'), ('10:40', 'b', S, {}), note('11:00', 'a', 'j1'), ('11:02', 'a', S, {})], [('10:30', png)])
+    check('the command names the figure: certain', owners(d) == [('prompt', []), ('prompt', []), ('job', [(png, False, True)])] and d['turns'][2]['files'][0]['sure'])
+    d = scene(D1, [('09:00', 'a', P, {'prompt': 'run both', 'prompt_id': 'p'}), bgjob('09:01', 'a', 'python long.py', 'j1'), note('09:20', 'a', 'j1', prompt_id='p'), bash('09:30', 'a', 'python next.py'), ('09:40', 'a', S, {'response': 'done'})], [('09:10', png), ('09:35', 'outputs/b.png')])
+    check('a notification in mid-turn does not split the turn', [(t['kind'], len(t['files']), len(t['cmds']), len(t['answers'])) for t in d['turns']] == [('prompt', 2, 2, 1)])
+    d = scene(D1, run_it + [ask('10:00', 'a', 'stop it'), ('10:05', 'a', S, {'running': []})], [('10:30', png)])
+    check('nothing is claimed for a job that was stopped', owners(d) == [('prompt', []), ('prompt', [])])
+    d = scene(D1, [ask('22:00', 'a', 'night'), bgjob('22:01', 'a', 'python n.py', 'j1'), ('22:02', 'a', S, {'running': ['j1']}), note(D2 + ' 03:00', 'a', 'j1', 'failed'), (D2 + ' 03:01', 'a', S, {})], [(D2 + ' 02:00', png)])
+    d2 = json.loads(open(os.path.join(ld, 'data', D2 + '.js'), encoding='utf-8').read()[7:].rsplit(')', 1)[0])
+    check('job over midnight: card on the day it ended', owners(d2) == [('job', [(png, False, True)])] and d2['turns'][0]['status'] == 'failed' and d['turns'][0]['jobs'][0]['end'][:10] == D2)
+    d = scene(D1, [ask('09:00', 'a', 'run'), bash('09:01', 'a', 'nohup python long.py > log.txt 2>&1 &'), ('09:02', 'a', S, {})], [('10:30', png), (D2 + ' 12:00', 'outputs/c.png')])
+    check('job detached by the shell: kept for a day, as a guess', owners(d) == [('prompt', [(png, False, True)])] and not d['turns'][0]['files'][0]['sure'])
+    d = scene(D1, [ask('09:00', 'a', 'x'), ('09:00', 'a', S, {}), ask('09:00', 'a', 'y'), ('09:05', 'a', S, {})], [('09:01', png)])
+    check('the next prompt ends the turn before it', owners(d) == [('prompt', []), ('prompt', [(png, False, False)])])
+    hook(hook_event_name='PostToolUse', session_id='bg', tool_name='Bash', tool_input={'command': 'python l.py', 'run_in_background': True}, tool_response={'stdout': '', 'backgroundTaskId': 'b0e2opwfv'})
+    hook(hook_event_name='Stop', session_id='bg', last_assistant_message='ok', background_tasks=[{'id': 'b0e2opwfv', 'type': 'shell', 'command': 'python l.py'}])
+    rows = [json.loads(x) for x in open(os.path.join(ld, 'events', today, 'bg.jsonl'), encoding='utf-8')]
+    check('hook records the job and what is still running', rows[0].get('job') == 'b0e2opwfv' and rows[1].get('running') == ['b0e2opwfv'])
     # ---- upgrade of an older install
     old = json.load(open(os.path.join(proj, '.claude', 'settings.json'), encoding='utf-8'))
     old['hooks']['PostToolUse'][0]['matcher'] = 'Write|Edit'

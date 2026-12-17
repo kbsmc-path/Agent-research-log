@@ -20,7 +20,7 @@ I18N = {
            'j_answer': '답변', 'j_sub': '하위 에이전트 결과', 'j_results': '이 차례의 결과', 'j_written': '직접 쓴 파일',
            'j_changed': '이 시간에 바뀐 결과 파일', 'j_bytime': '시각 기준', 'j_recorded': '기록', 'j_versions': '버전',
            'j_cmds': '실행한 명령', 'j_flow': '흐름도와 리뷰', 'j_noresult': '기록된 결과 없음', 'j_more': '전체 보기', 'j_dur': '분', 'j_gallery': '이 날의 그림과 화면 캡처',
-           'j_noanswer': '(답변 기록 없음)', 'prompt': '지시', 'msg': '에이전트 메시지', 'sys': '자동 알림',
+           'j_noanswer': '(답변 기록 없음)', 'prompt': '지시', 'msg': '에이전트 메시지', 'sys': '자동 알림', 'job': '백그라운드 작업 끝남', 'j_bybg': '백그라운드 작업 중에 생김',
            'j_days': '날짜별 일지', 'j_open': '일지 열기', 'j_day': '날짜', 'j_note': '내부 열람용입니다. 민감한 정보가 있을 수 있으므로 외부로 공유하지 않습니다.',
            'lb_help': '← → 이동, Home/End 처음·끝, Esc 닫기, 그림 클릭 = 원래 크기', 'j_to_turn': '이 차례로 이동', 'j_time_note': '여러 세션이 동시에 일하면 다른 세션의 결과가 섞일 수 있습니다'},
     'en': {'j_title': 'Work journal', 'j_all': 'All journals', 'j_back': '← Full log (timeline)', 'j_prev': '← Previous day', 'j_next': 'Next day →',
@@ -30,7 +30,7 @@ I18N = {
            'j_answer': 'Answer', 'j_sub': 'Subagent result', 'j_results': 'Results of this turn', 'j_written': 'Files written directly',
            'j_changed': 'Result files changed during this turn', 'j_bytime': 'by time', 'j_recorded': 'recorded', 'j_versions': 'versions',
            'j_cmds': 'Commands run', 'j_flow': 'Flow and review', 'j_noresult': 'No recorded results', 'j_more': 'show all', 'j_dur': 'min', 'j_gallery': 'Figures and screen captures of the day',
-           'j_noanswer': '(no answer recorded)', 'prompt': 'Prompt', 'msg': 'Agent message', 'sys': 'Notification',
+           'j_noanswer': '(no answer recorded)', 'prompt': 'Prompt', 'msg': 'Agent message', 'sys': 'Notification', 'job': 'Background job ended', 'j_bybg': 'appeared while a background job was running',
            'j_days': 'Journal by day', 'j_open': 'Open journal', 'j_day': 'Date', 'j_note': 'Internal use only. It may hold sensitive data; do not share.',
            'lb_help': '← → move, Home/End first/last, Esc close, click image = full size', 'j_to_turn': 'Go to this turn', 'j_time_note': 'With several sessions working at once, results of another session can be mixed in'},
 }
@@ -132,6 +132,23 @@ a{color:#1f4f8f}.nav{margin-bottom:10px}@media print{body{background:#fff}.nav{d
 <body><div class="nav"><a href="../days/__DAY__.html">← __DAY__ journal</a> · <a href="../index.html">index</a></div>__BODY__</body></html>"""
 
 
+def named_in(name, text):
+    """Places where this file name occurs in the text as a whole name: [(folder part, position)]."""
+    if name not in text:
+        return []
+    return [(m.group(1), m.start()) for m in re.finditer(r'([^\s"\'`=,;()<>|]{0,300})(?<![A-Za-z0-9_\-.])' + re.escape(name) + r'(?![A-Za-z0-9_\-]|\.[A-Za-z0-9])', text)]
+
+
+# A script sent to the background by the shell itself: nobody reports its end.
+DETACHED = re.compile(r'(?=.*(?:python|rscript|\.(?:py|r|sh|ps1|bat|groovy)\b))(?:.*\b(?:nohup|setsid|start-process)\b|.*\bstart\s+/b\b|.*[^&>]&\s*$)', re.I | re.S)
+
+
+def note_of(text):
+    """Task id, status and summary of a <task-notification>."""
+    get = lambda tag: (re.search(f'<{tag}>(.*?)</{tag}>', text, re.S) or [None, ''])[1].strip()
+    return get('task-id'), get('status'), get('summary')
+
+
 def collect():
     cfg = bi.load_cfg(strict=True)
     labels = cfg.get('session_labels', {})
@@ -139,7 +156,7 @@ def collect():
     events = sorted(bi.load('events/**/*.jsonl'), key=lambda r: r.get('ts', ''))
     arts = bi.load('artifacts.jsonl')
     # ---- turns per session
-    turns, open_turn = [], {}
+    turns, open_turn, jobs = [], {}, {}                     # jobs: (session, task id) -> background job
     for e in events:
         sid, ev = e.get('session_id'), e.get('event')
         if ev == 'UserPromptSubmit':
@@ -150,8 +167,22 @@ def collect():
             text = str(e.get('prompt') or '')
             if kind == 'msg':
                 text = bi.clean_message(text)
+            job = None
+            if head.startswith('<task-notification'):
+                task, status, summary = note_of(text)
+                job = jobs.get((sid, task))
+                if job:
+                    job.update(end=e.get('ts', ''), status=status or 'completed')
+                if sid in open_turn and e.get('prompt_id') and e['prompt_id'] == open_turn[sid]['pid']:
+                    open_turn[sid]['last'] = e.get('ts', '')   # arrived while the agent was working: not a turn of its own
+                    open_turn[sid]['end'] = None
+                    open_turn[sid]['notes'].append(e.get('ts', ''))
+                    continue
+                if job:                                    # the agent takes up the finished job: a card of its own
+                    kind, job['card'] = 'job', len(turns)
+                    text = f"{job['desc'] or job['cmd'].splitlines()[0]}\n\n{job['start'][:16].replace('T', ' ')} → {job['end'][:16].replace('T', ' ')} · {summary}\n\n{job['cmd']}"
             t = {'sid': sid, 'who': who(sid), 'kind': kind, 'start': e.get('ts', ''), 'end': None, 'prompt': text,
-                 'answers': [], 'subs': [], 'written': [], 'writes': [], 'cmds': [], 'sent': [], 'stopped': None, 'last': e.get('ts', '')}
+                 'answers': [], 'subs': [], 'written': [], 'writes': [], 'cmds': [], 'sent': [], 'n': len(turns), 'pid': e.get('prompt_id'), 'notes': [], 'jobs': [], 'job': job, 'stopped': None, 'last': e.get('ts', '')}
             turns.append(t)
             open_turn[sid] = t
         elif sid in open_turn:
@@ -161,6 +192,12 @@ def collect():
             t['last'] = e.get('ts', '') or t['last']
             if ev in ('Stop', 'PostToolUse'):               # work after an answer (background tasks) means: busy again
                 t['stopped'] = e.get('ts', '') if ev == 'Stop' else None
+            if ev == 'Stop' and isinstance(e.get('running'), list):
+                for (s, task), j in jobs.items():          # stopped without a notification: gone from the list of running tasks
+                    if s == sid and task in e['running']:
+                        j['seen'] = True
+                    elif s == sid and not j['end'] and j['seen']:
+                        j['end'] = e.get('ts', '')
             if ev == 'Stop' and e.get('response'):
                 t['answers'].append((e.get('ts', ''), str(e['response'])))
             elif ev == 'SubagentStop' and e.get('response'):
@@ -177,6 +214,11 @@ def collect():
             elif ev == 'PostToolUse' and e.get('command'):
                 t['cmds'].append({'ts': e.get('ts', ''), 'cmd': e['command'], 'desc': e.get('description') or '',
                                   'failed': bool(e.get('failed')), 'error': e.get('error') or ''})
+                if not e.get('failed') and (e.get('job') or DETACHED.match(e['command'])):
+                    j = {'turn': t['n'], 'card': None, 'start': e.get('ts', ''), 'end': None, 'status': '', 'cmd': e['command'], 'desc': e.get('description') or '',
+                         'tracked': bool(e.get('job')), 'seen': bool(e.get('job')) and not e.get('agent_type')}       # a subagent's job may be missing from the main list
+                    jobs[(sid, e.get('job') or f"detached {e.get('ts')} {len(jobs)}")] = j
+                    t['jobs'].append(j)
     for t in turns:
         t['work_end'] = (datetime.datetime.fromisoformat(t['last']) + datetime.timedelta(seconds=30)).isoformat(timespec='seconds')
         if not t['end']:                                   # last turn of a session: allow a little time after the last event
@@ -200,16 +242,24 @@ def collect():
                         'rel': rel, 'sid': c.get('session_id') or '', 'app': c.get('app') or (m.group(5) if m.group(4) == 'app' else ''),
                         'note': c.get('note') or ''})
     screens.sort(key=lambda s: (s['day'], s['time']))
-    allocate(turns, by, screens)
+    alive = {}
+    for t in turns:
+        alive[t['sid']] = max(alive.get(t['sid'], ''), t['last'])
+    for (sid, _), j in jobs.items():                        # until when the job was certainly running (None: not known)
+        j['until'] = j['end'] or (alive[sid] if j['tracked'] else None)
+    allocate(turns, by, screens, list(jobs.values()))
     return cfg, turns, by, screens, who
 
 
-def allocate(turns, by, screens):
-    """Fills in for every turn: 'changed' [(path, version, written by a file tool)], 'shared' {(path, time)} and 'caps'.
+def allocate(turns, by, screens, jobs=()):
+    """Fills in for every turn: 'changed' [(path, version, written by a file tool)], 'shared' {(path, time)}, 'bg' {(path, time)} and 'caps'.
 
     Written directly = this turn has a file-tool record within seconds of the version's time. Everything else goes by time:
     the file changed while the turn was working (prompt .. last event + 30 s). If several turns were working then, of any
-    session and also across midnight, nobody can say whose it is: the version is 'shared'."""
+    session and also across midnight, nobody can say whose it is: the version is 'shared'.
+
+    Background jobs go on after the answer. What appears while one is running ('bg') belongs to the card of its end, or to
+    the turn that started it if its end was never reported; see job_claims."""
     stamp = lambda v: v.get('modified') or v.get('ts', '')
     num = lambda ts: datetime.datetime.fromisoformat(ts).timestamp()
     versions = sorted(((stamp(v), path, v) for path, vs in by.items() for v in vs if stamp(v)), key=lambda x: x[:2])
@@ -225,19 +275,54 @@ def allocate(turns, by, screens):
         if hits:
             direct[k] = min(hits)[1]
     for n, t in enumerate(turns):
-        for k in range(bisect.bisect_left(times, t['start']), bisect.bisect_right(times, t['work_end'])):
+        for k in range(bisect.bisect_left(times, t['start']), bisect.bisect_right(times, min(t['work_end'], t['end']))):      # a session's next prompt ends the turn
             if k not in direct:
                 claims[k].add(n)
+    bg = {}
+    for k, (m, path, v) in enumerate(versions) if jobs else ():
+        if k not in direct:
+            claims[k], bg[k] = job_claims(turns, jobs, m, os.path.basename(path), claims[k])
     for t in turns:
-        t['changed'], t['shared'] = [], set()
+        t['changed'], t['shared'], t['bg'] = [], set(), set()
     for k, (m, path, v) in enumerate(versions):
         for n in ([direct[k]] if k in direct else sorted(claims[k])):
             turns[n]['changed'].append((path, v, k in direct))
             if len(claims[k]) > 1:
                 turns[n]['shared'].add((path, v.get('modified') or v.get('ts')))
+            if n in bg.get(k, ()):
+                turns[n]['bg'].add((path, v.get('modified') or v.get('ts')))
     for t in turns:
         t['changed'].sort(key=lambda x: (not x[2], x[1].get('modified', '')))
         t['caps'] = [s for s in screens if t['start'][:10] <= s['day'] <= t['end'][:10] and owns(t, s)]
+
+
+def job_claims(turns, jobs, when, name, working):
+    """Who may have made a file that changed at `when`: (turns, those of them that come from a background job).
+    `working` are the turns that were working then."""
+    owner = lambda j: j['turn'] if j['card'] is None else j['card']
+    ts = lambda s, add=0: (datetime.datetime.fromisoformat(s) + datetime.timedelta(seconds=add)).isoformat(timespec='seconds')
+    begun = [j for j in jobs if j['start'] <= when <= ts(j['start'], 86400 * 7)]
+    sure = [j for j in begun if j['until'] and when <= j['until']]
+    maybe = [j for j in begun if not j['end'] and j not in sure and when <= ts(j['start'], 86400)]        # end not known: at most a day
+    names = lambda n: any(named_in(name, c['cmd']) for c in turns[n]['cmds'])
+    said = [j for j in sure + maybe if named_in(name, j['cmd'])]
+    if said:                                                # the job's command names the file
+        mine = {owner(j) for j in said}
+        rest = {n for n in working if n not in mine and n not in {j['turn'] for j in said} and names(n)}
+        return mine | rest, mine
+    if not sure:
+        if working or not maybe:
+            return working, set()
+        last = owner(max(maybe, key=lambda j: j['start']))
+        return {last}, {last}
+    busy = {n for n in working if not turns[n]['stopped'] or when <= turns[n]['stopped']}
+    starters = {j['turn'] for j in sure}
+    sure = [j for j in sure if j['turn'] not in busy]       # the turn that started it is still at work: its own either way
+    working = working - (starters - busy)
+    mine = {owner(j) for j in sure}
+    # a turn that only talked while the job was running did not make the file
+    rest = {n for n in working if n in mine or not mine or turns[n]['cmds'] or turns[n]['writes'] or turns[n]['subs']}
+    return mine | rest, mine
 
 
 def day_turns(day, turns, by, screens):
@@ -259,7 +344,7 @@ def owns(t, s):
                                      (s['day'] == t['start'][:10] and abs(_sec(s['time']) - _sec(t['start'][11:19])) <= 4))
 
 
-TURN_INFO = {}   # (day, turn index) -> {'files': n, 'figs': n, 'caps': n}; filled by build(), read by build_index
+TURN_INFO = {}   # (session, time of a prompt event) -> {'day', 'i': its turn, 'files': n, 'figs': n, 'caps': n}; filled by build(), read by build_index
 
 
 def build():
@@ -293,7 +378,7 @@ def build():
                     link = f"<a href='../{esc(v['copy'])}'>{esc(p)}</a>" if v.get('copy') else esc(p)
                     n = len(by.get(p, []))
                     rows.append(f"<li>{link} <span class='meta'>{esc((v.get('modified') or '')[11:16])} · {v.get('size', 0):,} B"
-                                f"{' · ' + str(n) + ' ' + T('j_versions') if n > 1 else ''} · {T('j_recorded') if direct else T('j_bytime')}</span></li>")
+                                f"{' · ' + str(n) + ' ' + T('j_versions') if n > 1 else ''} · {T('j_recorded') if direct else T('j_bybg') if (p, v.get('modified') or v.get('ts')) in t['bg'] else T('j_bytime')}</span></li>")
                 extra = [w for w in written if w.lower() not in {p.lower() for p, _, _ in changed}]
                 rows += [f"<li>{esc(w)} <span class='meta'>{T('j_recorded')}</span></li>" for w in extra]
                 more = f"<details><summary>{T('j_more')} ({len(rows)})</summary><ul class='files'>{''.join(rows[8:])}</ul></details>" if len(rows) > 8 else ''
@@ -310,7 +395,9 @@ def build():
                 res.append(f"<details class='cmds'><summary>{T('j_cmds')} ({len(t['cmds'])})</summary><ul class='files'>" + ''.join(
                     f"<li><span class='meta'>{esc(tz(c['ts']))}</span> {'<b>✗</b> ' if c['failed'] else ''}{esc(c['desc'])}<pre>{esc(c['cmd'])}{esc(chr(10) + c['error']) if c['error'] else ''}</pre></li>" for c in t['cmds']) + "</ul></details>")
             has = bool(changed or written or figs or caps)
-            TURN_INFO[(day, i)] = {'files': len({p for p, _, _ in changed} | set(written)), 'figs': len(figs), 'caps': len(caps)}
+            for ts in t['notes']:
+                TURN_INFO[(t['sid'], ts)] = {'day': day, 'i': i, 'files': 0, 'figs': 0, 'caps': 0}
+            TURN_INFO[(t['sid'], t['start'])] = {'day': day, 'i': i, 'files': len({p for p, _, _ in changed} | set(written)), 'figs': len(figs), 'caps': len(caps)}
             prompt = t['prompt']
             pshort = esc(prompt[:600]) + ('…' if len(prompt) > 600 else '')
             pfull = f"<details><summary>{pshort}</summary><pre>{esc(prompt)}</pre></details>" if len(prompt) > 600 else f"<div class='ptext'>{pshort}</div>"
@@ -391,10 +478,10 @@ main{max-width:1180px;margin:0 auto;padding:16px 24px 60px}.note{color:#8a4b00;b
 details.report{background:transparent;margin-bottom:16px}.noreport,.auto{background:#fff;border:1px dashed #c7cfda;border-radius:6px;padding:8px 14px;margin:0 0 12px;color:#556}.auto a{white-space:nowrap}__RCSS__
 details.report>summary{font-weight:bold;cursor:pointer;font-size:16px}
 .turn{background:#fff;border:1px solid #dde3ea;border-left:5px solid #e0a100;border-radius:6px;margin:0 0 14px;padding:10px 16px}
-.turn.k-msg{border-left-color:#8a78d6}.turn.k-sys{border-left-color:#aab3bf}.turn.hit{outline:3px solid #e08a00}
+.turn.k-msg{border-left-color:#8a78d6}.turn.k-sys{border-left-color:#aab3bf}.turn.k-job{border-left-color:#00896c}.turn.hit{outline:3px solid #e08a00}
 .turn header{display:flex;gap:10px;align-items:baseline;margin-bottom:6px}.time{font-weight:bold;font-size:15px}.who{font-weight:bold;color:#1f4f8f}
 .badge{background:#eef2f7;border-radius:10px;padding:0 8px;font-size:12px}.meta{color:#778;font-size:12px}
-.prompt{background:#fff8e3;border-radius:4px;padding:8px 10px;white-space:pre-wrap;word-break:break-word}.k-msg .prompt{background:#f3f0fc}.k-sys .prompt{background:#f1f3f6;color:#556}
+.prompt{background:#fff8e3;border-radius:4px;padding:8px 10px;white-space:pre-wrap;word-break:break-word}.k-msg .prompt{background:#f3f0fc}.k-sys .prompt{background:#f1f3f6;color:#556}.k-job .prompt{background:#ecf8f4}
 .ans{margin-top:8px;padding:8px 10px;background:#eef6ff;border-radius:4px;white-space:pre-wrap;word-break:break-word}.ans.none,.none{color:#889;background:none;padding:2px 0}
 .rh{font-weight:bold;font-size:12px;color:#445;margin-bottom:2px}pre{white-space:pre-wrap;word-break:break-word;background:#f6f8fa;padding:8px;margin:6px 0 0}
 details.sub{margin-top:6px;color:#445;font-size:13px}.res{margin-top:10px;border-top:1px dashed #cfd6df;padding-top:8px}

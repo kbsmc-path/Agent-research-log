@@ -148,7 +148,7 @@ def main():
     except Exception as exc:
         print('flow pages were NOT rebuilt:', repr(exc))
     # ---- timeline
-    tl, prompts, file_writes, turn_no = [], [], {}, {}
+    tl, prompts, file_writes = [], [], {}
     for i, e in enumerate(events):
         key, cls = KIND.get(e.get('event'), (None, 'x'))
         body = e.get('prompt') or e.get('response') or e.get('file_path') or e.get('source') or ''
@@ -180,12 +180,10 @@ def main():
         short = esc(body[:300]) + ('…' if len(body) > 300 else '')
         full = f"<details><summary>{short}</summary><pre>{esc(body)}</pre></details>" if len(body) > 300 else short
         name = T(key) if key else esc(e.get('event'))
-        if e.get('event') == 'UserPromptSubmit':           # same numbering as build_journal: every prompt event of the day, in time order
-            d0 = e.get('ts', '')[:10]
-            n0 = turn_no.get(d0, 0)
-            turn_no[d0] = n0 + 1
-            info = turn_info.get((d0, n0))
-            if info and (info['files'] or info['figs'] or info['caps']):
+        info = turn_info.get((e.get('session_id'), e.get('ts', ''))) if e.get('event') == 'UserPromptSubmit' else None
+        if info:
+            d0, n0 = info['day'], info['i']
+            if (info['files'] or info['figs'] or info['caps']):
                 parts = [f"{T('r_files')} {info['files']}"] if info['files'] else []
                 parts += [f"{T('r_figs')} {info['figs']}"] if info['figs'] else []
                 parts += [f"{T('r_caps')} {info['caps']}"] if info['caps'] else []
