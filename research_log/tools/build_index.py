@@ -3,8 +3,9 @@
 Layout: timeline (free-text search + drop-down filters + frequent keywords) -> figures -> screen captures
 -> daily reports -> token usage -> result files (longest list, kept last, grouped by folder, each file
 linked to the prompt it first came from). The page has a Korean/English switch."""
-import os, re, json, glob, html, datetime
+import os, re, sys, json, glob, html, time, datetime
 from collections import Counter
+from store import load_cfg
 
 LOG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROJ = os.path.dirname(LOG)
@@ -22,14 +23,14 @@ please make show check add get set run file files
 확인 진행 추가 내용 관련 작업 지금 우선 다음 이전 현재 모두 각각 필요 가능 어떤 어떻게 무엇 그냥 다시 여기 거기 이런 저런 그런 때문 통해 대해'''.split())
 
 I18N = {
-    'ko': {'title': 'Agent Research Log', 'subtitle': 'Claude Code · Codex 등 LLM 에이전트와 한 작업의 기록', 'nav_tl': '타임라인', 'nav_img': '그림', 'nav_scr': '화면 캡처', 'nav_rep': '일일 보고서',
+    'ko': {'title': 'Agent Research Log', 'subtitle': 'Claude Code · Codex 등 LLM 에이전트와 한 작업의 기록', 'nav_flow': '흐름도·리뷰', 'nav_live': '실시간 보기', 'nav_tl': '타임라인', 'nav_img': '그림', 'nav_scr': '화면 캡처', 'nav_rep': '일일 보고서',
            'nav_use': '토큰 사용량', 'nav_art': '결과 파일', 'nav_day': '날짜별 일지', 'h_day': '날짜별 일지', 'd_open': '일지 열기', 'd_day': '날짜', 'd_turns': '차례', 'd_prompts': '지시', 'd_files': '결과 파일', 'd_caps': '화면 캡처', 'd_who': '세션', 'd_link': '결과 보기', 'r_files': '파일', 'r_figs': '그림', 'r_caps': '캡처', 'r_none': '결과 없음', 'only_res': '결과가 있는 지시만', 'd_help': '지시마다 답변, 바뀐 결과 파일, 그림, 화면 캡처를 묶어 보여 줍니다.',
            'note': '내부 열람용입니다. 지시 원문, 화면 캡처, 결과 파일에 민감한 정보가 있을 수 있으므로 이 폴더는 외부로 공유하지 않습니다.',
            'built': '생성', 'n_events': '이벤트', 'n_files': '결과 파일', 'n_versions': '버전', 'n_screens': '화면 캡처',
            'search': '검색어 (지시, 답변, 파일 이름)', 'all_who': '작성자 전체', 'all_type': '종류 전체', 'all_day': '날짜 전체',
-           'kw': '자주 나온 단어', 'reset': '초기화', 'hide_files': '파일 이벤트 숨기기', 'shown': '표시',
+           'kw': '자주 나온 단어', 'reset': '초기화', 'hide_files': '파일·명령 숨기기', 'shown': '표시',
            'c_time': '시각', 'c_who': '작성자', 'c_type': '종류', 'c_body': '내용',
-           'prompt': '지시', 'answer': '답변', 'subagent': '하위 에이전트', 'file': '파일', 'start': '세션 시작', 'msg': '에이전트 메시지', 'sys': '자동 알림',
+           'prompt': '지시', 'answer': '답변', 'subagent': '하위 에이전트', 'file': '파일·명령', 'start': '세션 시작', 'msg': '에이전트 메시지', 'sys': '자동 알림',
            'h_img': '그림', 'h_scr': '화면 캡처', 'h_rep': '일일 보고서', 'h_use': '토큰 사용량', 'h_art': '결과 파일과 버전',
            'none': '아직 없음', 'art_search': '파일 이름 또는 지시 내용으로 찾기', 'art_open': '모두 펼치기', 'art_close': '모두 접기',
            'a_path': '파일', 'a_ver': '버전', 'a_size': '크기', 'a_mod': '마지막 수정', 'a_writer': '직접 쓴 세션',
@@ -40,14 +41,14 @@ I18N = {
            'u_cw': '캐시 쓰기', 'u_last': '마지막 기록',
            'lb_help': '← → 이동, Home/End 처음·끝, Esc 닫기, 그림 클릭 = 원래 크기', 'lb_prev': '이전 (←)', 'lb_next': '다음 (→)',
            'lb_close': '닫기 (Esc)', 'to_timeline': '타임라인에서 보기'},
-    'en': {'title': 'Agent Research Log', 'subtitle': 'A record of work done with LLM agents (Claude Code, Codex, ...)', 'nav_tl': 'Timeline', 'nav_img': 'Figures', 'nav_scr': 'Screen captures', 'nav_rep': 'Daily reports',
+    'en': {'title': 'Agent Research Log', 'subtitle': 'A record of work done with LLM agents (Claude Code, Codex, ...)', 'nav_flow': 'Flow & review', 'nav_live': 'Live view', 'nav_tl': 'Timeline', 'nav_img': 'Figures', 'nav_scr': 'Screen captures', 'nav_rep': 'Daily reports',
            'nav_use': 'Token usage', 'nav_art': 'Result files', 'nav_day': 'Journal by day', 'h_day': 'Journal by day', 'd_open': 'Open journal', 'd_day': 'Date', 'd_turns': 'Turns', 'd_prompts': 'Prompts', 'd_files': 'Result files', 'd_caps': 'Screen captures', 'd_who': 'Sessions', 'd_link': 'results', 'r_files': 'files', 'r_figs': 'figures', 'r_caps': 'captures', 'r_none': 'no results', 'only_res': 'Only prompts with results', 'd_help': 'Each prompt is shown with its answer, the result files that changed, figures and screen captures.',
            'note': 'Internal use only. Prompts, screen captures and result files may hold sensitive data; do not share this folder.',
            'built': 'Built', 'n_events': 'events', 'n_files': 'result files', 'n_versions': 'versions', 'n_screens': 'screen captures',
            'search': 'Search (prompts, answers, file names)', 'all_who': 'All authors', 'all_type': 'All types', 'all_day': 'All dates',
-           'kw': 'Frequent words', 'reset': 'Reset', 'hide_files': 'Hide file events', 'shown': 'shown',
+           'kw': 'Frequent words', 'reset': 'Reset', 'hide_files': 'Hide files and commands', 'shown': 'shown',
            'c_time': 'Time', 'c_who': 'Author', 'c_type': 'Type', 'c_body': 'Content',
-           'prompt': 'Prompt', 'answer': 'Answer', 'subagent': 'Subagent', 'file': 'File', 'start': 'Session start', 'msg': 'Agent message', 'sys': 'Notification',
+           'prompt': 'Prompt', 'answer': 'Answer', 'subagent': 'Subagent', 'file': 'File / command', 'start': 'Session start', 'msg': 'Agent message', 'sys': 'Notification',
            'h_img': 'Figures', 'h_scr': 'Screen captures', 'h_rep': 'Daily reports', 'h_use': 'Token usage', 'h_art': 'Result files and versions',
            'none': 'Nothing yet', 'art_search': 'Find by file name or prompt text', 'art_open': 'Expand all', 'art_close': 'Collapse all',
            'a_path': 'File', 'a_ver': 'Versions', 'a_size': 'Size', 'a_mod': 'Last modified', 'a_writer': 'Written by',
@@ -82,6 +83,22 @@ def load(pattern):
     return rows
 
 
+def write(path, text):
+    """Several hooks may rebuild at once and a browser may be reading: write aside, then swap in one move."""
+    tmp = f'{path}.{os.getpid()}.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write(text)
+    for wait in (0.05, 0.2, 0.5, None):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:                             # Windows: the target is open in another program
+            if wait is None:
+                os.remove(tmp)
+                print('not updated (file in use):', path)
+            else:
+                time.sleep(wait)
+
+
 def keywords(prompts, top=24):
     c = Counter()
     for text in prompts:
@@ -98,11 +115,15 @@ def keywords(prompts, top=24):
 
 
 def main():
-    cfg = json.load(open(os.path.join(LOG, 'config.json'), encoding='utf-8'))
+    if '--refresh' in sys.argv:                             # called after an answer: version the result files first
+        import snapshot_artifacts
+        snapshot_artifacts.main()
+        time.sleep(3)                                       # window captures started at the same moment land meanwhile
+    cfg = load_cfg(strict=True)
     labels = cfg.get('session_labels', {})
     lang = cfg.get('language', 'ko') if cfg.get('language') in I18N else 'ko'
     who = lambda sid: labels.get(sid) or ('codex' if str(sid).startswith('codex-') else (sid or '?')[:8])
-    events = sorted(load('events/**/*.jsonl'), key=lambda r: r.get('ts', ''))
+    events = sorted((e for e in load('events/**/*.jsonl') if e.get('event') != 'MilestoneReminder'), key=lambda r: r.get('ts', ''))
     arts = load('artifacts.jsonl')
 
     turn_info = {}
@@ -113,7 +134,7 @@ def main():
         summ = build_journal.build()
         turn_info = dict(build_journal.TURN_INFO)
         build_journal_index = getattr(build_journal, 'main', None)
-        rows = ''.join(f"<tr><td><a href='days/{esc(x['day'])}.html'><b>{esc(x['day'])}</b> · {T('d_open')}</a></td><td>{x['turns']}</td><td>{x['prompts']}</td>"
+        rows = ''.join(f"<tr><td><a href='days/{esc(x['day'])}.html'><b>{esc(x['day'])}</b> · {T('d_open')}</a> · <a href='flow.html#day={esc(x['day'])}'>{T('nav_flow')}</a></td><td>{x['turns']}</td><td>{x['prompts']}</td>"
                        f"<td>{x['files']}</td><td>{x['captures']}</td><td>{esc(x['who'])}</td></tr>" for x in reversed(summ))
         if rows:
             days_table = (f"<table><tr><th>{T('d_day')}</th><th>{T('d_turns')}</th><th>{T('d_prompts')}</th><th>{T('d_files')}</th>"
@@ -121,6 +142,11 @@ def main():
     except Exception as exc:                                # the journal must never break the main page
         days_table = f"<p class='nocopy'>journal: {esc(exc)}</p>"
         print('journal pages were NOT rebuilt:', repr(exc))
+    try:                                                    # flow diagram, review and live view
+        import build_flow
+        build_flow.build()
+    except Exception as exc:
+        print('flow pages were NOT rebuilt:', repr(exc))
     # ---- timeline
     tl, prompts, file_writes, turn_no = [], [], {}, {}
     for i, e in enumerate(events):
@@ -136,7 +162,11 @@ def main():
                     file_writes.setdefault(rel.lower(), []).append((e.get('ts', ''), e.get('session_id')))
                 except ValueError:
                     pass
-            body = f"{e.get('tool_name')}: {shown}"
+            if e.get('message'):
+                shown = f"→ {e.get('to')}\n{e['message']}"
+            if e.get('description') and not e.get('file_path'):
+                shown = e['description'] + '\n' + shown
+            body = f"{'✗ ' if e.get('failed') else ''}{e.get('tool_name')}: {shown}" + (f"\n{e['error']}" if e.get('error') else '')
         if e.get('event') == 'UserPromptSubmit':
             head = str(body).lstrip()[:200]
             if any(m in head for m in AGENT_MSG):
@@ -242,14 +272,14 @@ def main():
             .replace('__REP__', rp or f'<li>{none}</li>').replace('__USE__', usage or none).replace('__ART__', art_html or none))
     for k in I18N['ko']:
         page = page.replace('{{' + k + '}}', T(k))
-    open(os.path.join(LOG, 'index.html'), 'w', encoding='utf-8').write(page)
+    write(os.path.join(LOG, 'index.html'), page)
     print(os.path.join(LOG, 'index.html'), len(events), 'events', len(by), 'files', len(screens), 'screens')
 
 
 PAGE = r"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>__TITLE__</title>
 <style>body{font:14px/1.5 'Malgun Gothic','Segoe UI',sans-serif;margin:0;display:flex;color:#1c2430}
 nav{width:170px;background:#1f2a3a;min-height:100vh;padding:16px;position:sticky;top:0;height:100vh;box-sizing:border-box}
-nav a{display:block;color:#dfe7f2;text-decoration:none;padding:6px 0}nav h1{color:#fff;font-size:16px;margin:0 0 12px}
+nav a.big{font-weight:bold;color:#ffd27a}nav a{display:block;color:#dfe7f2;text-decoration:none;padding:6px 0}nav h1{color:#fff;font-size:16px;margin:0 0 12px}
 nav select{margin-top:14px;width:100%;padding:4px}nav .sub{color:#9fb0c6;font-size:11px;line-height:1.4;margin:-6px 0 12px}
 main{flex:1;padding:20px 28px;max-width:1600px;min-width:0}h2{border-bottom:2px solid #1f2a3a;padding-bottom:4px;margin-top:36px}
 table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dde3ea;padding:5px 8px;text-align:left;vertical-align:top}
@@ -267,11 +297,11 @@ details.grp{margin:6px 0;border:1px solid #dde3ea;border-radius:4px}details.grp>
 #lb.zoom img{max-width:none;max-height:none;cursor:zoom-out}#lbcap{color:#e6edf5;padding:8px 14px;font-size:13px;text-align:center;word-break:break-all}
 #lb button{position:fixed;top:50%;transform:translateY(-50%);background:rgba(255,255,255,.14);color:#fff;border:0;font-size:34px;width:54px;height:84px;cursor:pointer;border-radius:6px}
 #lb button:hover{background:rgba(255,255,255,.3)}#lbp{left:10px}#lbn{right:10px}#lb #lbx{top:34px;right:10px;left:auto;height:44px;width:44px;font-size:24px}</style></head>
-<body><nav><h1>__TITLE__</h1><div class="sub">{{subtitle}}</div><a href="#day">{{nav_day}}</a><a href="#tl">{{nav_tl}}</a><a href="#img">{{nav_img}}</a><a href="#scr">{{nav_scr}}</a>
+<body><nav><h1>__TITLE__</h1><div class="sub">{{subtitle}}</div><a class="big" href="flow.html">{{nav_flow}}</a><a class="big" href="flow.html#live=1">{{nav_live}}</a><a href="#day">{{nav_day}}</a><a href="#tl">{{nav_tl}}</a><a href="#img">{{nav_img}}</a><a href="#scr">{{nav_scr}}</a>
 <a href="#rep">{{nav_rep}}</a><a href="#use">{{nav_use}}</a><a href="#art">{{nav_art}}</a>
 <select id="lang" title="Language"><option value="ko">한국어</option><option value="en">English</option></select></nav>
 <main><p class="note">{{note}}</p><p>__STAMP__</p>
-<h2 id="day">{{h_day}}</h2><p>{{d_help}}</p>__DAYS_TABLE__
+<h2 id="day">{{h_day}}</h2><p>{{d_help}} <a href="flow.html"><b>{{nav_flow}} →</b></a></p>__DAYS_TABLE__
 <h2 id="tl">{{nav_tl}}</h2>
 <div class="bar"><input type="search" id="q" data-ph="search" list="kwl"><datalist id="kwl">__KW__</datalist>
 <select id="fk"><option value="" data-k="kw"></option>__KW__</select>

@@ -6,7 +6,7 @@ during the turn (with links to the saved versions), figures, and the terminal ca
 prompt and at the answer. Click any picture to open the viewer and step through with the arrow keys.
 
 Run directly, or let build_index.py call it (it does so at the end of every rebuild)."""
-import os, re, json, glob, html, datetime
+import os, re, json, glob, html, bisect, datetime
 import build_index as bi
 
 LOG, PROJ, esc = bi.LOG, bi.PROJ, bi.esc
@@ -19,7 +19,7 @@ I18N = {
            'j_only': '결과가 있는 차례만', 'j_userprompts': '내가 입력한 지시만', 'j_shown': '표시',
            'j_answer': '답변', 'j_sub': '하위 에이전트 결과', 'j_results': '이 차례의 결과', 'j_written': '직접 쓴 파일',
            'j_changed': '이 시간에 바뀐 결과 파일', 'j_bytime': '시각 기준', 'j_recorded': '기록', 'j_versions': '버전',
-           'j_noresult': '기록된 결과 없음', 'j_more': '전체 보기', 'j_dur': '분', 'j_gallery': '이 날의 그림과 화면 캡처',
+           'j_cmds': '실행한 명령', 'j_flow': '흐름도와 리뷰', 'j_noresult': '기록된 결과 없음', 'j_more': '전체 보기', 'j_dur': '분', 'j_gallery': '이 날의 그림과 화면 캡처',
            'j_noanswer': '(답변 기록 없음)', 'prompt': '지시', 'msg': '에이전트 메시지', 'sys': '자동 알림',
            'j_days': '날짜별 일지', 'j_open': '일지 열기', 'j_day': '날짜', 'j_note': '내부 열람용입니다. 민감한 정보가 있을 수 있으므로 외부로 공유하지 않습니다.',
            'lb_help': '← → 이동, Home/End 처음·끝, Esc 닫기, 그림 클릭 = 원래 크기', 'j_to_turn': '이 차례로 이동', 'j_time_note': '여러 세션이 동시에 일하면 다른 세션의 결과가 섞일 수 있습니다'},
@@ -29,7 +29,7 @@ I18N = {
            'j_only': 'Only turns with results', 'j_userprompts': 'Only prompts I typed', 'j_shown': 'shown',
            'j_answer': 'Answer', 'j_sub': 'Subagent result', 'j_results': 'Results of this turn', 'j_written': 'Files written directly',
            'j_changed': 'Result files changed during this turn', 'j_bytime': 'by time', 'j_recorded': 'recorded', 'j_versions': 'versions',
-           'j_noresult': 'No recorded results', 'j_more': 'show all', 'j_dur': 'min', 'j_gallery': 'Figures and screen captures of the day',
+           'j_cmds': 'Commands run', 'j_flow': 'Flow and review', 'j_noresult': 'No recorded results', 'j_more': 'show all', 'j_dur': 'min', 'j_gallery': 'Figures and screen captures of the day',
            'j_noanswer': '(no answer recorded)', 'prompt': 'Prompt', 'msg': 'Agent message', 'sys': 'Notification',
            'j_days': 'Journal by day', 'j_open': 'Open journal', 'j_day': 'Date', 'j_note': 'Internal use only. It may hold sensitive data; do not share.',
            'lb_help': '← → move, Home/End first/last, Esc close, click image = full size', 'j_to_turn': 'Go to this turn', 'j_time_note': 'With several sessions working at once, results of another session can be mixed in'},
@@ -133,7 +133,7 @@ a{color:#1f4f8f}.nav{margin-bottom:10px}@media print{body{background:#fff}.nav{d
 
 
 def collect():
-    cfg = json.load(open(os.path.join(LOG, 'config.json'), encoding='utf-8'))
+    cfg = bi.load_cfg(strict=True)
     labels = cfg.get('session_labels', {})
     who = lambda sid: labels.get(sid) or ('codex' if str(sid).startswith('codex-') else (sid or '?')[:8])
     events = sorted(bi.load('events/**/*.jsonl'), key=lambda r: r.get('ts', ''))
@@ -151,22 +151,32 @@ def collect():
             if kind == 'msg':
                 text = bi.clean_message(text)
             t = {'sid': sid, 'who': who(sid), 'kind': kind, 'start': e.get('ts', ''), 'end': None, 'prompt': text,
-                 'answers': [], 'subs': [], 'written': [], 'last': e.get('ts', '')}
+                 'answers': [], 'subs': [], 'written': [], 'writes': [], 'cmds': [], 'sent': [], 'stopped': None, 'last': e.get('ts', '')}
             turns.append(t)
             open_turn[sid] = t
         elif sid in open_turn:
+            if ev == 'MilestoneReminder':                  # the kit's own note, not work
+                continue
             t = open_turn[sid]
             t['last'] = e.get('ts', '') or t['last']
+            if ev in ('Stop', 'PostToolUse'):               # work after an answer (background tasks) means: busy again
+                t['stopped'] = e.get('ts', '') if ev == 'Stop' else None
             if ev == 'Stop' and e.get('response'):
                 t['answers'].append((e.get('ts', ''), str(e['response'])))
             elif ev == 'SubagentStop' and e.get('response'):
                 t['subs'].append((e.get('ts', ''), str(e['response'])))
-            elif ev == 'PostToolUse' and e.get('file_path'):
+            elif ev == 'PostToolUse' and e.get('file_path') and not e.get('failed'):
                 try:
                     rel = os.path.relpath(e['file_path'], PROJ).replace(os.sep, '/')
                 except ValueError:
                     rel = e['file_path']
                 t['written'].append(rel)
+                t['writes'].append((e.get('ts', ''), rel))
+            elif ev == 'PostToolUse' and e.get('message'):
+                t['sent'].append({'ts': e.get('ts', ''), 'to': e.get('to') or '', 'text': e['message']})
+            elif ev == 'PostToolUse' and e.get('command'):
+                t['cmds'].append({'ts': e.get('ts', ''), 'cmd': e['command'], 'desc': e.get('description') or '',
+                                  'failed': bool(e.get('failed')), 'error': e.get('error') or ''})
     for t in turns:
         t['work_end'] = (datetime.datetime.fromisoformat(t['last']) + datetime.timedelta(seconds=30)).isoformat(timespec='seconds')
         if not t['end']:                                   # last turn of a session: allow a little time after the last event
@@ -177,16 +187,76 @@ def collect():
     for a in arts:
         by.setdefault(a['path'], []).append(a)
     # ---- screens
+    meta = {c.get('path'): c for c in bi.load('captures.jsonl')}      # written by rlog.py for app windows
     screens = []
     for p in glob.glob(os.path.join(LOG, 'screens', '*', '*.png')):
         day, base = os.path.basename(os.path.dirname(p)), os.path.basename(p)[:-4]
         m = re.match(r'(\d{2})(\d{2})(\d{2})(?:_([a-z]+))?(?:_(.+))?$', base)
         if not m or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day):
             continue
+        rel = os.path.relpath(p, LOG).replace(os.sep, '/')
+        c = meta.get(rel, {})
         screens.append({'day': day, 'time': f'{m.group(1)}:{m.group(2)}:{m.group(3)}', 'tag': m.group(4) or '', 'who': m.group(5) or '',
-                        'rel': os.path.relpath(p, LOG).replace(os.sep, '/')})
+                        'rel': rel, 'sid': c.get('session_id') or '', 'app': c.get('app') or (m.group(5) if m.group(4) == 'app' else ''),
+                        'note': c.get('note') or ''})
     screens.sort(key=lambda s: (s['day'], s['time']))
+    allocate(turns, by, screens)
     return cfg, turns, by, screens, who
+
+
+def allocate(turns, by, screens):
+    """Fills in for every turn: 'changed' [(path, version, written by a file tool)], 'shared' {(path, time)} and 'caps'.
+
+    Written directly = this turn has a file-tool record within seconds of the version's time. Everything else goes by time:
+    the file changed while the turn was working (prompt .. last event + 30 s). If several turns were working then, of any
+    session and also across midnight, nobody can say whose it is: the version is 'shared'."""
+    stamp = lambda v: v.get('modified') or v.get('ts', '')
+    num = lambda ts: datetime.datetime.fromisoformat(ts).timestamp()
+    versions = sorted(((stamp(v), path, v) for path, vs in by.items() for v in vs if stamp(v)), key=lambda x: x[:2])
+    times = [v[0] for v in versions]
+    near = {}                                               # path -> [(time, turn)]
+    for n, t in enumerate(turns):
+        for ts, path in t['writes']:
+            near.setdefault(path.lower(), []).append((num(ts), n))
+    claims = [set() for _ in versions]
+    direct = {}
+    for k, (m, path, v) in enumerate(versions):
+        hits = [(abs(w - num(m)), n) for w, n in near.get(path.lower(), []) if abs(w - num(m)) <= 10]
+        if hits:
+            direct[k] = min(hits)[1]
+    for n, t in enumerate(turns):
+        for k in range(bisect.bisect_left(times, t['start']), bisect.bisect_right(times, t['work_end'])):
+            if k not in direct:
+                claims[k].add(n)
+    for t in turns:
+        t['changed'], t['shared'] = [], set()
+    for k, (m, path, v) in enumerate(versions):
+        for n in ([direct[k]] if k in direct else sorted(claims[k])):
+            turns[n]['changed'].append((path, v, k in direct))
+            if len(claims[k]) > 1:
+                turns[n]['shared'].add((path, v.get('modified') or v.get('ts')))
+    for t in turns:
+        t['changed'].sort(key=lambda x: (not x[2], x[1].get('modified', '')))
+        t['caps'] = [s for s in screens if t['start'][:10] <= s['day'] <= t['end'][:10] and owns(t, s)]
+
+
+def day_turns(day, turns, by, screens):
+    """The turns that started on this day (see allocate), and the day's own captures and result-file versions."""
+    dturns = [t for t in turns if t['start'][:10] == day]
+    dscreens = [s for s in screens if s['day'] == day]
+    versions = [(path, v) for path, vs in by.items() for v in vs if (v.get('modified') or v.get('ts', ''))[:10] == day]
+    return dturns, dscreens, versions
+
+
+def owns(t, s):
+    """Does this capture belong to this turn?"""
+    at = s['day'] + 'T' + s['time']
+    if s['app'] or not s['who']:                            # app window or manual capture: by session when known, otherwise by working time
+        if s['sid'] and s['sid'] != t['sid']:
+            return False
+        return t['start'][:19] <= at < (t['end'] if s['sid'] else t['work_end'])[:19]
+    return s['who'] == t['who'] and (t['start'][:19] <= at < t['end'][:19] or
+                                     (s['day'] == t['start'][:10] and abs(_sec(s['time']) - _sec(t['start'][11:19])) <= 4))
 
 
 TURN_INFO = {}   # (day, turn index) -> {'files': n, 'figs': n, 'caps': n}; filled by build(), read by build_index
@@ -203,29 +273,10 @@ def build():
     tz = lambda ts: ts[11:19]
     summary = []
     for di, day in enumerate(days):
-        dturns = [t for t in turns if t['start'][:10] == day]
-        dscreens = [s for s in screens if s['day'] == day]
-        versions = [(path, v) for path, vs in by.items() for v in vs if (v.get('modified') or v.get('ts', ''))[:10] == day]
+        dturns, dscreens, versions = day_turns(day, turns, by, screens)
         cards, fig_n, used_files = [], 0, set()
-        writers_of = {}                                     # file -> sessions that wrote it with a file tool that day
-        for t in dturns:
-            for w in t['written']:
-                writers_of.setdefault(w.lower(), set()).add(t['sid'])
         for i, t in enumerate(dturns):
-            written = list(dict.fromkeys(t['written']))
-            wl = {w.lower() for w in written}
-            changed = []
-            for path, v in versions:
-                m = v.get('modified') or v.get('ts', '')
-                mine = path.lower() in wl
-                # by time: only while this turn was actually working (prompt .. last event + 30 s), and never a file
-                # that another session wrote with a file tool
-                by_time = t['start'] <= m <= t['work_end'] and not (writers_of.get(path.lower(), set()) - {t['sid']})
-                if (mine and t['start'] <= m < t['end']) or (not mine and by_time):
-                    changed.append((path, v, mine))
-            changed.sort(key=lambda x: (not x[2], x[1].get('modified', '')))
-            caps = [s for s in dscreens if s['who'] == t['who'] and t['start'][11:19] <= s['time'] <= t['end'][11:19] or
-                    (s['who'] == t['who'] and abs(_sec(s['time']) - _sec(t['start'][11:19])) <= 4)]
+            written, changed, caps = list(dict.fromkeys(t['written'])), t['changed'], t['caps']
             figs = [(p, v) for p, v, _ in changed if p.lower().endswith(IMG_EXT) and v.get('copy')]
             fig_n += len(figs)
             used_files.update(p for p, _, _ in changed)
@@ -254,7 +305,10 @@ def build():
             if caps:
                 res.append("<div class='gal caps'>" + ''.join(
                     f"<figure><a class='lb' data-g='day' data-cap='{esc(s['time'])} {esc(s['tag'])} {esc(s['who'])}' data-turn='t{i}' href='../{esc(s['rel'])}'>"
-                    f"<img loading='lazy' src='../{esc(s['rel'])}'></a><figcaption>{esc(s['time'])} {esc(s['tag'])}</figcaption></figure>" for s in caps) + "</div>")
+                    f"<img loading='lazy' src='../{esc(s['rel'])}'></a><figcaption>{esc(s['time'])} {esc(s['app'] or s['tag'])}{' · ' + esc(s['note']) if s['note'] else ''}</figcaption></figure>" for s in caps) + "</div>")
+            if t['cmds']:
+                res.append(f"<details class='cmds'><summary>{T('j_cmds')} ({len(t['cmds'])})</summary><ul class='files'>" + ''.join(
+                    f"<li><span class='meta'>{esc(tz(c['ts']))}</span> {'<b>✗</b> ' if c['failed'] else ''}{esc(c['desc'])}<pre>{esc(c['cmd'])}{esc(chr(10) + c['error']) if c['error'] else ''}</pre></li>" for c in t['cmds']) + "</ul></details>")
             has = bool(changed or written or figs or caps)
             TURN_INFO[(day, i)] = {'files': len({p for p, _, _ in changed} | set(written)), 'figs': len(figs), 'caps': len(caps)}
             prompt = t['prompt']
@@ -269,13 +323,13 @@ def build():
                 ans += (f"<details class='sub'><summary>{T('j_sub')} <span class='meta'>{esc(tz(ts))}</span> {esc(a[:140])}…</summary><pre>{esc(a)}</pre></details>")
             if not t['answers'] and not t['subs']:
                 ans = f"<div class='ans none'>{T('j_noanswer')}</div>"
-            mins = max(0, round((_sec(t['last'][11:19]) - _sec(t['start'][11:19])) / 60))
+            mins = minutes(t['start'], t['last'])
             cards.append(
                 f"<section class='turn k-{t['kind']}' id='t{i}' data-w='{esc(t['who'])}' data-k2='{t['kind']}' data-has='{int(has)}'>"
                 f"<header><span class='time'>{esc(tz(t['start']))}</span><span class='who'>{esc(t['who'])}</span>"
                 f"<span class='badge'>{T(t['kind'])}</span><span class='meta'>{mins} {T('j_dur')}</span></header>"
                 f"<div class='prompt'>{pfull}</div>{ans}"
-                f"<div class='res'><div class='rt'>{T('j_results')}</div>{''.join(res) if has else '<div class=none>' + T('j_noresult') + '</div>'}</div></section>")
+                f"<div class='res'><div class='rt'>{T('j_results')}</div>{''.join(res) or '<div class=none>' + T('j_noresult') + '</div>'}</div></section>")
         # day gallery (everything of the day, in time order)
         gal = []
         for path, v in sorted(versions, key=lambda x: x[1].get('modified', '')):
@@ -291,7 +345,7 @@ def build():
         if os.path.exists(rpt):
             body = md_to_html(open(rpt, encoding='utf-8').read())
             report = (f"<details class='report' open><summary>{T('j_report')} <a class='meta' href='../daily_reports/{esc(day)}.html'>[{T('j_report_page')}]</a></summary>{body}</details>")
-            open(os.path.join(LOG, 'daily_reports', day + '.html'), 'w', encoding='utf-8').write(
+            bi.write(os.path.join(LOG, 'daily_reports', day + '.html'), 
                 REPORT_PAGE.replace('__CSS__', REPORT_CSS).replace('__DAY__', esc(day)).replace('__BODY__', body))
         else:
             report = f"<div class='noreport'>{T('j_noreport')}</div>"
@@ -311,11 +365,15 @@ def build():
                 .replace('__CARDS__', ''.join(cards)).replace('__GAL__', ''.join(g for _, g in gal) or T('j_noresult')))
         for k in I18N['ko']:
             page = page.replace('{{' + k + '}}', T(k))
-        open(os.path.join(outdir, day + '.html'), 'w', encoding='utf-8').write(page)
+        bi.write(os.path.join(outdir, day + '.html'), page)
         summary.append({'day': day, 'turns': len(dturns), 'prompts': nprompt, 'files': len({p for p, _ in versions}),
                         'captures': len(dscreens), 'who': ', '.join(whos)})
     json.dump(summary, open(os.path.join(outdir, 'days.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     return summary
+
+
+def minutes(a, b):
+    return max(0, round((datetime.datetime.fromisoformat(b) - datetime.datetime.fromisoformat(a)).total_seconds() / 60))
 
 
 def _sec(hms):
@@ -349,7 +407,7 @@ figcaption{font-size:11px;color:#556;word-break:break-all}h2{margin:28px 0 8px;b
 #lb.zoom img{max-width:none;max-height:none;cursor:zoom-out}#lbcap{color:#e6edf5;padding:8px 14px;font-size:13px;text-align:center;word-break:break-all}
 #lbcap a{color:#ffd27a}#lb button{position:fixed;top:50%;transform:translateY(-50%);background:rgba(255,255,255,.14);color:#fff;border:0;font-size:34px;width:54px;height:84px;cursor:pointer;border-radius:6px}
 #lbp{left:10px}#lbn{right:10px}#lb #lbx{top:34px;right:10px;left:auto;height:44px;width:44px;font-size:24px}</style></head>
-<body><div class="top"><h1>__DAY__ · {{j_title}}</h1><a href="../index.html">{{j_back}}</a><a href="index.html">{{j_all}}</a>
+<body><div class="top"><h1>__DAY__ · {{j_title}}</h1><a href="../index.html">{{j_back}}</a><a href="index.html">{{j_all}}</a><a href="../flow.html#day=__DAY__">{{j_flow}}</a>
 <span class="sp"></span>__PREV__ __NEXT__<select id="lang"><option value="ko">한국어</option><option value="en">English</option></select></div>
 <main><p class="note">{{j_note}}</p><div class="stats">__STATS__</div>__REPORT__
 <div class="bar"><input type="search" id="q" data-ph="j_search"><select id="fw"><option value="" data-k="j_allwho"></option>__WHO__</select>
@@ -393,10 +451,10 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dde3ea;
 
 def main():
     summary = build()
-    cfg = json.load(open(os.path.join(LOG, 'config.json'), encoding='utf-8'))
+    cfg = bi.load_cfg(strict=True)
     rows = ''.join(f"<tr><td><a href='{esc(s['day'])}.html'>{esc(s['day'])}</a></td><td>{s['turns']}</td><td>{s['prompts']}</td><td>{s['files']}</td>"
                    f"<td>{s['captures']}</td><td>{esc(s['who'])}</td></tr>" for s in reversed(summary))
-    open(os.path.join(LOG, 'days', 'index.html'), 'w', encoding='utf-8').write(
+    bi.write(os.path.join(LOG, 'days', 'index.html'), 
         INDEX.replace('__TITLE__', esc(cfg.get('title') or bi.I18N['ko']['title'])).replace('__ROWS__', rows))
     print(len(summary), 'journal page(s) ->', os.path.join(LOG, 'days'))
 

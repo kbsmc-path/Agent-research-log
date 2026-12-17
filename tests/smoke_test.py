@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory(prefix='rlk test ') as proj:           # path w
     run([os.path.join(KIT, 'install.py'), proj])                         # second run must not duplicate hooks
     s = json.load(open(os.path.join(proj, '.claude', 'settings.json'), encoding='utf-8'))
     check('existing settings kept', s.get('permissions') == {'allow': ['Read']})
-    check('5 hooks, no duplicates', sorted(len(v) for v in s['hooks'].values()) == [1] * 5)
+    check('6 hooks, no duplicates', sorted(len(v) for v in s['hooks'].values()) == [1] * 6)
     tools = os.path.join(proj, 'Research_Log', 'tools')
     cfg_path = os.path.join(proj, 'Research_Log', 'config.json')
     cfg = json.load(open(cfg_path, encoding='utf-8'))
@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory(prefix='rlk test ') as proj:           # path w
     os.makedirs(os.path.join(proj, 'Research_Log', 'daily_reports'), exist_ok=True)
     open(os.path.join(proj, 'Research_Log', 'daily_reports', yday + '.md'), 'w', encoding='utf-8').write('# r\n## 미완성 작업\n- [ ] one\n- [x] two\n')
     r2 = run([os.path.join(tools, 'log_event.py')], start)
-    check('no reminder once the report exists', not r2.stdout.strip())
+    check('no report reminder once the report exists', 'daily report' not in r2.stdout)
     run([os.path.join(tools, 'build_index.py')])
     rh = os.path.join(proj, 'Research_Log', 'daily_reports', yday + '.html')
     rtxt = open(rh, encoding='utf-8').read() if os.path.exists(rh) else ''
@@ -71,6 +71,181 @@ with tempfile.TemporaryDirectory(prefix='rlk test ') as proj:           # path w
     check('usage summary runs', run([os.path.join(tools, 'usage_summary.py')]).returncode == 0)
     check('codex import runs (no sessions for this folder)', run([os.path.join(tools, 'import_codex.py')]).returncode == 0)
     check('watch --once runs', run([os.path.join(tools, 'watch.py'), '--once', '--no-capture']).returncode == 0)
+
+    # ---- commands, milestones, flow pages
+    ld = os.path.join(proj, 'Research_Log')
+    hook = lambda **k: run([os.path.join(tools, 'log_event.py')], json.dumps(k))
+    tool = lambda name, sid='s1', **ti: hook(hook_event_name='PostToolUse', session_id=sid, tool_name=name, tool_input=ti)
+    today = _dt.date.today().isoformat()
+    tool('Bash', command='ls -la && git status')
+    tool('Bash', command='python Research_Log/tools/milestone.py --title x')
+    tool('Bash', command='python cluster.py outputs/fig.csv', description='run clustering')
+    rows = [json.loads(x) for x in open(os.path.join(ld, 'events', today, 's1.jsonl'), encoding='utf-8')]
+    cmds = [r['command'] for r in rows if r.get('command')]
+    check('analysis command recorded, look-around commands are not', cmds == ['python cluster.py outputs/fig.csv'])
+    outs = [tool('Write', file_path=os.path.join(proj, 'outputs', f'n{i}.csv')).stdout for i in range(6)]
+    check('agent is reminded once to record a milestone', sum('milestone.py' in o for o in outs) == 1)
+    ms = run([os.path.join(tools, 'milestone.py'), '--title', '군집 <b>완료</b>', '--summary', 'k=6 </script>', '--kind', 'result', '--files',
+              os.path.join(proj, 'outputs', 'fig.csv'), '--session', 's1', '--no-refresh'])
+    rec = json.loads(open(os.path.join(ld, 'milestones.jsonl'), encoding='utf-8').readlines()[-1])
+    check('milestone recorded with a project-relative path', ms.returncode == 0 and rec['files'] == ['outputs/fig.csv'] and rec['kind'] == 'result')
+    time.sleep(1.1)
+    check('no reminder right after a milestone', 'milestone.py' not in tool('Write', file_path=os.path.join(proj, 'outputs', 'z.csv')).stdout)
+    msg = 'please check cluster 3 in outputs/fig.csv and report back'
+    tool('SendMessage', to='opus1', message=msg)
+    hook(hook_event_name='UserPromptSubmit', session_id='s9', prompt=f'<cross-session-message from="lead">{msg}</cross-session-message>')
+    run([os.path.join(tools, 'build_index.py')])
+    raw = open(os.path.join(ld, 'data', today + '.js'), encoding='utf-8').read()
+    day_js = json.loads(raw[len('RL_DAY('):raw.rindex(')')])
+    check('flow data has the milestone attached to its turn', [(s['title'], s['turn'], s['auto']) for s in day_js['steps'] if not s['auto']] == [('군집 <b>완료</b>', 0, False)])
+    check('flow links the message between sessions', any(e['kind'] == 'msg' for e in day_js['edges']))
+    check('flow page and day index exist', all(os.path.exists(os.path.join(ld, p)) for p in ('flow.html', 'data/days.js')))
+    check('--today refresh runs', run([os.path.join(tools, 'build_flow.py'), '--today']).returncode == 0)
+    check('no temporary files left behind', not [f for _, _, fs in os.walk(ld) for f in fs if f.endswith('.tmp')])
+    # ---- secrets in commands
+    sys.path.insert(0, tools)
+    from redact import redact
+    X = 'Zq7kLm92xPw4'
+    forms = [f'OPENAI_API_KEY={X} python a.py', f'export HF_TOKEN={X}', f'PGPASSWORD={X} psql', f'$env:DB_PASSWORD = "{X}"', f'tool --password {X}', f'curl -u me:{X} https://h',
+             f'git clone https://me:{X}@host/r', '{"password": "%s"}' % X, f'curl -H "Authorization: Bearer {X}"', f'tool --token={X}', f"--client-secret '{X}'", f'Authorization: Basic {X}', f'DB_PASS={X}', f'mysql -u me -p{X} db', f'sshpass -p {X} ssh h',
+             f'the password is {X}', f'set PASSWORD {X}', f'비밀번호: {X}', f'비번은 {X}입니다', f'암호={X}', f"PASSWORD='${X}'", f'https://{X}@host/r', f'https://h/a?key={X}', f'https://me:a@{X}@host',
+             f'Cookie: session={X}', f'ConvertTo-SecureString "{X}" -AsPlainText', f'clientSecret: "{X}"', f'{{\\"password\\": \\"{X}\\"}}', f'내password={X}', f'--env=HF_TOKEN={X}', f'env: DB_PASSWORD={X}', f'os.environ["HF_TOKEN"] = "{X}"', f"os.environ['OPENAI_API_KEY']='{X}'", f'os.environ.setdefault("API_KEY", "{X}")', f'os.getenv("HF_TOKEN", "{X}")',
+             f'pw: {X}', f'PW={X}', f'비번 {X}', f'비밀번호 {X} 입니다', f'비밀번호는{X}', f'my password is: {X}', f'ssh_pass={X}', 'AWS_SESSION_TOKEN=' + X * 90, f'run: "export API_KEY={X}"']
+    check('short password masked', 'ab12' not in redact('password: ab12'))
+    check('secrets are masked in the usual command forms', not [f for f in forms if X in redact(f)])
+    plain = ['python train.py --max-tokens 4096000', 'the token is stored elsewhere', 'key = os.environ["API_KEY"]', 'python a.py --in outputs/patches.csv', 'basic understanding of cells',
+             'token_count = 123456', '--token-limit 200000', 'cls_token=embedding[:,0]', 'pad_token_id=50256', 'token = get_token()', 'password = getpass.getpass()', 'f(api_key=args.api_key, x=1)',
+             'pwd=/c/Users/x', 'OLDPWD=/home/x', '--pwd /home/x', 'secretary: Johnson', 'secretion=measured', 'secretory_score = 0.82', '--secretome-file a.csv', 'The secret: always save', 'password: required',
+             'PASSWORD=$PASSWORD', '토큰: 4096', '암호: 없음', 'the token is stored elsewhere', 'http://127.0.0.1:5000/a@b', 'TOKEN_FILE=secrets/token.txt', 'pass_rate = 0.95', 'pass_threshold: 0.5', 'low_pass_filter = butterworth', 'first_pass: complete', 'pw = 0.8', 'token: cls', '토큰은 [CLS] 로 시작', 'api_key_env: OPENAI', '비밀번호 확인 화면', '["password", "username"]']
+    check('ordinary text stays readable', [redact(p) for p in plain] == plain)
+    slow = []
+    for text in ('_' * 200000, 'a' * 200000, 'http x ' * 28000, 'aB3-_' * 40000, '-----BEGIN PRIVATE KEY-----' * 7000, '://' * 60000, 'password' * 25000, '"' * 200000, 'token is ' * 22000, 'curl -' * 30000, 'a=' * 100000, 'token=' * 33000):
+        t = time.time(); redact(text); slow.append(time.time() - t)
+    check(f'masking stays fast on 200 KB of anything (slowest {max(slow):.1f} s)', max(slow) < 4)
+    # ---- which commands are logged
+    sys.path.insert(0, tools)
+    from log_event import worth_logging as wl
+    yes = ['python a.py && python Research_Log/tools/milestone.py --title x', 'find . -name "*.tmp" -delete', 'git branch -D old', 'sort -o a.csv a.csv', 'echo 1 > a.txt', '"C:/py/python.exe" a.py', 'git commit -m "fix Research_Log/tools/log_event.py"', 'python a.py --note "see Research_Log/tools/x"', "echo don't && python a.py && echo it's done"]
+    no = ['ls 2>&1 | head', 'grep -n "a > b; c" x.py', 'cd p && git status', 'python "C:/p q/Research_Log/tools/milestone.py" --title "a; b && c"', 'cat a 2>/dev/null', 'git branch -a', 'powershell -NoProfile -ExecutionPolicy Bypass -File Research_Log/tools/capture_screen.ps1']
+    check('chains and writing commands are logged', [c for c in yes if not wl(c)] == [])
+    check('looking around is not logged', [c for c in no if wl(c)] == [])
+    # ---- robustness of the hook
+    tool('Bash', sid='p', command='python z.py', description='half an emoji \ud83d')
+    hook(hook_event_name='PostToolUseFailure', session_id='p', tool_name='Bash', tool_input={'command': 'python broken.py'}, error='Traceback' + ' line' * 400 + ' ValueError: boom')
+    rows = [json.loads(x) for x in open(os.path.join(ld, 'events', today, 'p.jsonl'), encoding='utf-8')]
+    check('broken characters do not lose the event', len(rows) == 2)
+    check('failed command recorded with its error', rows[1].get('failed') is True and 'boom' in rows[1]['error'])
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(12) as ex:
+        list(ex.map(lambda i: tool('Bash', sid='many', command=f'python j{i}.py'), range(96)))
+    many = [json.loads(x) for x in open(os.path.join(ld, 'events', today, 'many.jsonl'), encoding='utf-8')]
+    check('96 hooks, 12 at a time: none lost', len({r['command'] for r in many if r.get('command')}) == 96)
+    raw_cfg = open(cfg_path, encoding='utf-8').read()
+    from store import load_cfg
+    open(cfg_path, 'w', encoding='utf-8-sig').write(raw_cfg)
+    check('config with BOM is read', load_cfg().get('capture_enabled') is False and load_cfg().get('title'))
+    open(cfg_path, 'w', encoding='utf-8').write('{broken')
+    check('unreadable config means no captures', load_cfg()['capture_enabled'] is False)
+    open(cfg_path, 'w', encoding='utf-8').write(raw_cfg[:-1].rstrip().rstrip('}') + ', "milestones": false}')
+    hook(hook_event_name='SessionStart', session_id='ms', source='startup')
+    check('"milestones": false keeps the session start event', os.path.exists(os.path.join(ld, 'events', today, 'ms.jsonl')))
+    open(cfg_path, 'w', encoding='utf-8').write(raw_cfg)
+    # ---- the diagram must not claim things that are not so
+    def scene(day, events=(), arts=(), marks=(), caps=()):
+        # One made-up day. events: (time, session, event, fields); arts: (time, path, text)
+        import shutil
+        for d in ('events', 'screens', 'artifacts', 'data', 'days'):
+            shutil.rmtree(os.path.join(ld, d), ignore_errors=True)
+        for f in ('artifacts.jsonl', 'milestones.jsonl', 'captures.jsonl'):
+            open(os.path.join(ld, f), 'w').close()
+        def at(t):
+            d, _, t = t.rpartition(' ')
+            return _dt.datetime.fromisoformat(f'{d or day}T{t}:00').astimezone().isoformat(timespec='seconds')
+        def add(p, r):
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            open(p, 'a', encoding='utf-8').write(json.dumps(r) + '\n')
+        for t, sid, ev, k in events:
+            add(os.path.join(ld, 'events', at(t)[:10], sid + '.jsonl'), {'ts': at(t), 'event': ev, 'session_id': sid, **k})
+        for n, (t, path) in enumerate(arts):
+            copy = f'artifacts/{path}/{n}{os.path.splitext(path)[1]}'
+            os.makedirs(os.path.dirname(os.path.join(ld, copy)), exist_ok=True); open(os.path.join(ld, copy), 'w').close()
+            add(os.path.join(ld, 'artifacts.jsonl'), {'ts': at(t), 'modified': at(t), 'path': path, 'size': 1, 'copy': copy})
+        for m in marks:
+            add(os.path.join(ld, 'milestones.jsonl'), {**m, 'ts': at(m['ts'])})
+        for t, sid in caps:
+            rel = f"screens/{at(t)[:10]}/{at(t)[11:19].replace(':', '')}_app_QuPath.png"
+            os.makedirs(os.path.dirname(os.path.join(ld, rel)), exist_ok=True); open(os.path.join(ld, rel), 'w').close()
+            add(os.path.join(ld, 'captures.jsonl'), {'ts': at(t), 'path': rel, 'app': 'QuPath', 'session_id': sid})
+        r = run([os.path.join(tools, 'build_flow.py')])
+        raw = open(os.path.join(ld, 'data', day + '.js'), encoding='utf-8').read() if r.returncode == 0 else 'RL_DAY({})'
+        return json.loads(raw[7:raw.rindex(')')])
+    P, S, U = 'UserPromptSubmit', 'Stop', 'PostToolUse'
+    ask, bash = (lambda t, s, p: (t, s, P, {'prompt': p})), (lambda t, s, c: (t, s, U, {'tool_name': 'Bash', 'command': c}))
+    files_of = lambda d: [(e['a'], e['b']) for e in d['edges'] if e['kind'] == 'file']
+    D1, D2 = '2026-01-10', '2026-01-11'
+    d = scene(D1, [ask('09:00', 'a', 'make it'), ask('10:00', 'b', 'look at cells.csv'), ('10:05', 'b', S, {'response': 'ok'}), ('12:00', 'a', S, {'response': 'done'})], [('11:50', 'outputs/cells.csv')])
+    check('no link to a file that did not exist yet', files_of(d) == [])
+    d = scene(D1, [ask('09:00', 'a', 'slide A'), ('09:10', 'a', S, {}), ask('10:00', 'a', 'slide B'), bash('10:05', 'a', 'python x.py outputs/slideB/result.csv'), ('10:06', 'a', S, {})], [('09:05', 'outputs/slideA/result.csv')])
+    check('no link between files that only share a base name', files_of(d) == [])
+    d = scene(D1, [ask('09:00', 'a', 'extract'), ('09:10', 'a', S, {}), ask('10:00', 'b', './outputs/clusters.csv를 확인해줘'), ('10:06', 'b', S, {})], [('09:05', 'outputs/clusters.csv')])
+    check('real use of an earlier file is linked', files_of(d) == [(0, 1)])
+    d = scene(D1, [ask('09:00', 'a', 'x'), ask('09:01', 'b', 'y'), ('09:30', 'a', S, {}), ('09:31', 'b', S, {})], [('09:10', 'outputs/plot.png')])
+    check('file that could belong to two turns is marked and not linked', files_of(d) == [] and all(f['shared'] for t in d['turns'] for f in t['files']))
+    d = scene(D1, [ask('09:00', 'a', 'x'), ('14:30', 'a', S, {})], [('11:00', 'outputs/plot.png')], [{'id': 'm1', 'ts': '10:00', 'session_id': 'a', 'title': 'before', 'files': ['outputs/plot.png']}, {'ts': '10:10', 'session_id': 'a', 'title': 'no id'}], [('14:00', 'a')])
+    check('later capture stays with the turn, not with an old milestone', d['steps'][0]['caps'] == [] and len(d['turns'][0]['caps']) == 1)
+    check('a newer picture on a milestone says so', bool(d['steps'][0]['figs'][0]['late']))
+    check('milestone line without id does not stop the build', len(d['steps']) == 2)
+    d = scene(D1, [('09:00', 'a', P, {'prompt': 'x'}), ('09:01', 'a', U, {'tool_name': 'SendMessage', 'to': 'z', 'message': 'look'}), ask('09:02', 'b', '<cross-session-message from="c">please look again</cross-session-message>')])
+    check('short messages are not matched by accident', d['edges'] == [])
+    d = scene(D1, [ask('22:00', 'a', 'night run'), bash(D2 + ' 01:00', 'a', 'python n.py'), (D2 + ' 02:00', 'a', S, {'response': 'done'})], [(D2 + ' 01:10', 'outputs/night.png')], [{'id': 'n', 'ts': D2 + ' 01:30', 'session_id': 'a', 'title': 'night'}], [(D2 + ' 01:05', 'a')])
+    t0 = d['turns'][0]
+    check('work after midnight stays with its turn', len(t0['files']) == 1 and len(t0['caps']) == 1 and [s['turn'] for s in d['steps']] == [0] and len(d['steps'][0]['caps']) == 1)
+    wr = lambda t, s, p: (t, s, U, {'tool_name': 'Write', 'file_path': os.path.join(proj, *p.split('/'))})
+    has = lambda t: [(f['path'], f['direct']) for f in t['files'] if f['copy']]
+    D3 = '2026-01-12'
+    d = scene(D1, [ask('09:00', 'a', 'x'), wr('09:01', 'a', 't.csv'), ('09:02', 'a', S, {}), ask(D3 + ' 09:00', 'a', 'again'), (D3 + ' 09:01', 'a', S, {})], [('09:01', 't.csv'), (D2 + ' 12:00', 't.csv')])
+    check('a change days later is not claimed by an old turn', has(d['turns'][0]) == [('t.csv', True)])
+    d = scene(D1, [ask('09:00', 'a', 'x'), wr('09:01', 'a', 't.csv'), ('09:02', 'a', S, {}), ask('09:58', 'b', 'run'), bash('10:01', 'b', 'python r.py'), ('10:02', 'b', S, {}), ask('11:00', 'a', 'y')], [('09:01', 't.csv'), ('10:00', 't.csv')])
+    check('"written directly" needs a write at that time', [has(t) for t in d['turns']] == [[('t.csv', True)], [('t.csv', False)], []])
+    d = scene(D1, [ask('09:00', 'a', 'x'), wr('09:01', 'a', 'src/cluster.py'), ('09:02', 'a', S, {}), ask('09:05', 'b', 'run'), bash('09:06', 'b', 'python src/cluster.py'), ('09:07', 'b', S, {})])
+    check('a script that is not versioned still links to the turn that runs it', files_of(d) == [(0, 1)])
+    d = scene(D1, [ask('09:00', 'a', 'x'), ('09:10', 'a', S, {}), ask('10:00', 'b', 'write'), bash('10:01', 'b', 'python b.py --out outputs/cells.csv'), ('10:02', 'b', S, {})], [('09:05', 'outputs/cells.csv')])
+    check('an output name is not a use', files_of(d) == [])
+    d = scene(D1, [ask('09:00', 'a', 'x'), ('09:10', 'a', S, {}), ask('10:00', 'b', 'y'), bash('10:01', 'b', 'cd outputs/slideB && python p.py result.csv'), ('10:02', 'b', S, {})], [('09:05', 'outputs/slideA/result.csv')])
+    check('cd is taken into account', files_of(d) == [])
+    d = scene(D1, [ask('10:00', 'b', 'write the text'), ('10:05', 'b', S, {}), ask('11:00', 'b', 'use outputs/figure.png'), ('11:01', 'b', S, {})], [('10:02', 'outputs/figure.png')])
+    check('who made it known by time only: the link is marked as a guess', [(e['sure']) for e in d['edges']] == [False] and d['turns'][0]['files'][0]['sure'] is False)
+    d = scene(D2, [ask(D1 + ' 23:00', 'a', 'night'), ('02:00', 'a', S, {}), ask('00:30', 'b', 'early'), ('01:30', 'b', S, {})], [('01:00', 'outputs/figure.png')])
+    check('shared is seen across midnight', [f['shared'] for t in d['turns'] for f in t['files']] == [True])
+    d = scene(D1, [ask('22:00', 'a', 'night'), bash('23:00', 'a', 'python long.py')], marks=[{'id': 'm', 'ts': D2 + ' 01:30', 'session_id': 'a', 'title': 'still running'}])
+    check('milestone long after the last event stays with its turn', [s['turn'] for s in d['steps'] if not s['auto']] == [0])
+    d = scene(D1, [ask('09:00', 'a', 'x'), ask('09:10', 'a', 'y'), ('09:20', 'a', S, {})], caps=[('09:10', 'a')])
+    check('a capture belongs to one turn only', [len(t['caps']) for t in d['turns']] == [0, 1])
+    d = scene(D1, [ask('09:00', 'a', 'x'), ('09:10', 'a', S, {'response': 'started'}), bash('09:20', 'a', 'python more.py')])
+    check('work after an answer counts as busy', d['turns'][0]['stopped'] is False)
+    # ---- upgrade of an older install
+    old = json.load(open(os.path.join(proj, '.claude', 'settings.json'), encoding='utf-8'))
+    old['hooks']['PostToolUse'][0]['matcher'] = 'Write|Edit'
+    json.dump(old, open(os.path.join(proj, '.claude', 'settings.json'), 'w', encoding='utf-8'))
+    c = json.load(open(cfg_path, encoding='utf-8')); c.pop('milestones'); c['title'] = 'Mine'
+    json.dump(c, open(cfg_path, 'w', encoding='utf-8'))
+    open(os.path.join(ld, '.gitignore'), 'w').write('events/\nmy-own-line')
+    gi_path = os.path.join(ld, '.gitignore')
+    open(gi_path, 'ab').write('\n# 메모'.encode('cp949'))
+    st = json.load(open(os.path.join(proj, '.claude', 'settings.json'), encoding='utf-8'))
+    st['hooks']['PostToolUse'][0]['hooks'].append({'type': 'command', 'command': 'my-formatter'})
+    open(os.path.join(proj, '.claude', 'settings.json'), 'w', encoding='utf-8-sig').write(json.dumps(st))
+    out = run([os.path.join(KIT, 'install.py'), proj])
+    s = json.load(open(os.path.join(proj, '.claude', 'settings.json'), encoding='utf-8'))
+    c = json.load(open(cfg_path, encoding='utf-8'))
+    gi = open(gi_path, encoding='cp949').read().splitlines()
+    groups = [(g['matcher'], [h['command'].split('/')[-1].strip('"') for h in g['hooks']]) for g in s['hooks']['PostToolUse']]
+    check('upgrade widens only our own hook', groups[0] == ('Write|Edit', ['my-formatter']) and 'Bash' in groups[1][0] and groups[1][1] == ['log_event.py'])
+    open(os.path.join(proj, '.claude', 'settings.json'), 'w').write('{oops')
+    bad = run([os.path.join(KIT, 'install.py'), proj])
+    check('broken settings.json: clear message, nothing changed', bad.returncode == 1 and 'Nothing was installed' in bad.stdout and not bad.stderr)
+    check('upgrade adds new settings and keeps own ones', 'milestones' in c and c['title'] == 'Mine' and c['capture_enabled'] is False)
+    check('upgrade extends .gitignore', 'my-own-line' in gi and 'captures.jsonl' in gi and gi.count('events/') == 1)
     check('raw logs are git-ignored', 'events/' in open(os.path.join(proj, 'Research_Log', '.gitignore')).read())
 
 print(f'{sum(ok)}/{len(ok)} passed')

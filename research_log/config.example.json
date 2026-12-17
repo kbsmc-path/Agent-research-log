@@ -21,6 +21,21 @@
   "capture_enabled": true,
   "capture_min_interval_sec": 3,
   "capture_window_process": "WindowsTerminal",
+  "capture_apps": [
+    {"name": "QuPath", "process": "QuPath*", "title": ""},
+    {"name": "MitosisTool", "process": "chrome,msedge", "title": "Mitosis3 Subgroup Review*"}
+  ],
+  "app_capture_min_interval_sec": 20,
+  "live_refresh_sec": 20,
+  "milestones": {
+    "remind": true,
+    "after_files": 4,
+    "after_commands": 8,
+    "after_minutes": 40,
+    "remind_gap_min": 15,
+    "auto_files": 3,
+    "auto_minutes": 15
+  },
   "session_labels": {},
   "remind_daily_report": true
 }

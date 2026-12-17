@@ -5,7 +5,7 @@
     python Research_Log/tools/watch.py --interval 30 --no-capture
 
 Each cycle it versions changed result files; when something changed it also captures the terminal
-window and rebuilds index.html. Stop with Ctrl+C."""
+window and the configured app windows (capture_apps) and rebuilds the pages. Stop with Ctrl+C."""
 import argparse, os, subprocess, sys, time
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
@@ -30,6 +30,7 @@ def main():
                 if not a.no_capture and os.name == 'nt':
                     run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
                          os.path.join(TOOLS, 'capture_screen.ps1'), '-Tag', 'watch'])
+                    run([sys.executable, os.path.join(TOOLS, 'rlog.py'), 'apps', '--trigger', 'watch', '--session', ''])
                 run([sys.executable, os.path.join(TOOLS, 'build_index.py')])
                 print(time.strftime('%H:%M:%S'), out)
             if a.once:

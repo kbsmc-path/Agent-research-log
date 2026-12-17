@@ -1,5 +1,6 @@
 # Saves a PNG of the Herdr window (Windows Terminal) to Research_Log\screens\<date>\<time>_<tag>.png.
-# Local only. Falls back to the full screen with -FullScreen or when no terminal window is found.
+# Local only. The full screen is taken only with -FullScreen. Without a usable window nothing is saved:
+# other windows may show private data.
 param([string]$Tag = 'manual', [switch]$FullScreen, [string]$ProcessName = 'WindowsTerminal')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -15,15 +16,16 @@ public class Win {
 '@
 [Win]::SetProcessDPIAware() | Out-Null
 $root = Split-Path -Parent $PSScriptRoot
+$h = [IntPtr]::Zero
+if (-not $FullScreen) {
+  $p = Get-Process $ProcessName -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+  if (-not $p) { Write-Output "SKIPPED: no window of $ProcessName"; exit 0 }
+  $h = $p.MainWindowHandle
+}
 $dir = Join-Path $root ("screens\" + (Get-Date -Format 'yyyy-MM-dd'))
 New-Item -ItemType Directory -Force $dir | Out-Null
 $path = Join-Path $dir ((Get-Date -Format 'HHmmss') + "_$Tag.png")
 
-$h = [IntPtr]::Zero
-if (-not $FullScreen) {
-  $p = Get-Process $ProcessName -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
-  if ($p) { $h = $p.MainWindowHandle }
-}
 if ($h -ne [IntPtr]::Zero) {
   if ([Win]::IsIconic($h)) { Write-Output 'SKIPPED: window is minimized'; exit 0 }
   $r = New-Object Win+RECT
@@ -34,7 +36,7 @@ if ($h -ne [IntPtr]::Zero) {
   $hdc = $g.GetHdc()
   $ok = [Win]::PrintWindow($h, $hdc, 2)                          # PW_RENDERFULLCONTENT: works when covered
   $g.ReleaseHdc($hdc)
-  if (-not $ok) { $g.CopyFromScreen($r.L, $r.T, 0, 0, $bmp.Size) }
+  if (-not $ok) { $g.Dispose(); $bmp.Dispose(); Write-Output 'SKIPPED: the window did not draw itself'; exit 0 }
 } else {
   $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
   $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height

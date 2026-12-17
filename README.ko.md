@@ -15,6 +15,14 @@ AI 에이전트(Claude Code, OpenAI Codex 등)와 함께 일할 때, **내가 �
 
 아래 그림은 가짜 예제 프로젝트(꽃 측정 자료 연습)로 만든 것이고, 실제 작업 내용이 아닙니다.
 
+**흐름도** – 하루의 큰 사건(이정표)을 시간 순서와 세션별 칸으로 보여 줍니다. 선은 "다음 작업", "앞에서 만든 파일을 이어서 사용", "에이전트 사이 메시지"입니다. 카드를 누르면 오른쪽에 지시, 답변, 명령, 파일, 화면이 나옵니다. 그림 속 앱 화면은 그려 넣은 가짜입니다.
+
+![흐름도](docs/flow.png)
+
+**하루 리뷰** – 이정표를 하나씩 넘겨 보며 "확인함 / 다시 볼 것"을 표시하고 메모를 남깁니다.
+
+![하루 리뷰](docs/review.png)
+
 **날짜별 일지** – 하루가 한 페이지입니다. 지시마다 답변, 그 차례에 바뀐 결과 파일, 그림, 지시·답변 때의 터미널 캡처를 묶어 보여 줍니다. 일일 보고서(Markdown)가 있으면 맨 위에 함께 나옵니다.
 
 ![날짜별 일지](docs/journal_ko.png)
@@ -41,9 +49,13 @@ AI 에이전트(Claude Code, OpenAI Codex 등)와 함께 일할 때, **내가 �
 |---|---|---|
 | 지시를 입력할 때 | 지시 원문, 터미널 창 캡처 | `events/`, `screens/` |
 | 에이전트가 파일을 쓰거나 고칠 때 | 파일 경로 | `events/` |
+| 에이전트가 명령을 실행할 때 | 명령과 설명(비밀값 가림), 실패하면 오류 앞부분. `ls`, `grep`처럼 보기만 하는 명령은 제외 | `events/` |
+| 에이전트가 다른 에이전트에게 메시지를 보낼 때 | 받는 쪽과 메시지 앞부분 | `events/` |
+| **큰 사건이 있을 때** | **이정표**: 제목, 2~4문장 요약, 종류, 관련 파일, 다음 할 일 | `milestones.jsonl` |
+| 명령 실행 뒤, 답변 뒤, 이정표를 남길 때 | QuPath 등 설정한 앱 창의 화면 | `screens/`, `captures.jsonl` |
 | 답변이 끝날 때 | 답변 내용, 터미널 창 캡처, 바뀐 결과 파일의 버전 사본 | `events/`, `screens/`, `artifacts/` |
 | 하위 에이전트가 끝날 때 | 그 결과 | `events/` |
-| 지시·답변 때마다 | 열람 화면과 날짜별 일지 갱신 | `index.html`, `days/<날짜>.html` |
+| 지시·답변 때마다 | 열람 화면, 흐름도, 날짜별 일지 갱신(일하는 중에는 흐름도만 약 20초 간격) | `index.html`, `flow.html`, `days/<날짜>.html` |
 | `/research-log` 실행 | 일일 보고서 | `daily_reports/` |
 
 결과 파일은 내용이 바뀔 때마다 `<시각>_<해시>` 이름의 사본으로 보존됩니다. 같은 이름으로 덮어쓴 그림이나 표의 이전 버전을 다시 열 수 있습니다.
@@ -79,16 +91,16 @@ python Agent-research-log\install.py "C:\path\to\project"
 
 - `Research_Log/tools/`에 스크립트를 복사하고 `Research_Log/config.json`을 만듭니다(이미 있으면 그대로 둠).
 - `.claude/skills/research-log/SKILL.md`를 복사합니다.
-- `.claude/settings.json`에 hook 5개를 추가합니다. 기존 설정은 유지하고 `settings.json.bak` 백업을 남깁니다. 다시 실행해도 hook이 중복되지 않습니다.
+- `.claude/settings.json`에 hook 6개를 추가합니다. 기존 설정은 유지하고 `settings.json.bak` 백업을 남깁니다. 다시 실행해도 hook이 중복되지 않습니다.
 - `Research_Log/.gitignore`를 만들어 원본 기록이 git에 올라가지 않게 합니다.
 
-도구를 새 버전으로 바꿀 때도 같은 명령을 다시 실행하면 됩니다. 기록과 설정은 지워지지 않습니다.
+도구를 새 버전으로 바꿀 때도 같은 명령을 다시 실행하면 됩니다. 기록과 설정은 지워지지 않고, 새로 생긴 설정 항목만 `config.json`에 더해집니다(`.bak` 백업). 그다음 열려 있는 Claude Code에서 `/hooks`를 한 번 열거나 다시 시작합니다.
 
 ## 사용법: Claude Code
 
 1. 설치한 프로젝트 폴더에서 Claude Code를 엽니다.
 2. **처음 한 번만** `/hooks`를 입력해 화면을 열었다가 Esc로 닫습니다(또는 Claude Code를 다시 시작). 목록에
-   `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `SubagentStop`, `Stop` 다섯 개가 보이면 켜진 것입니다. 아무것도 고를 필요가 없습니다.
+   `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `SubagentStop`, `Stop` 여섯 개가 보이면 켜진 것입니다. 아무것도 고를 필요가 없습니다.
 3. 평소처럼 일합니다. 기록은 자동으로 쌓입니다.
 4. 기록을 보려면 `Research_Log\index.html`을 브라우저로 엽니다. 지시와 답변 때마다 다시 만들어지므로 새로 고침(F5)하면 최신 내용이 보입니다.
 5. 하루 작업을 정리하려면 Claude에게 `/research-log`라고 입력합니다(화면 캡처도 함께: `/research-log capture`).
@@ -131,7 +143,10 @@ python Agent-research-log\install.py "C:\path\to\project"
 | 하고 싶은 것 | 명령 |
 |---|---|
 | 기록 보기 | `Research_Log\index.html`을 브라우저로 열기 |
-| 지금 화면 캡처 | `powershell -ExecutionPolicy Bypass -File Research_Log\tools\capture_screen.ps1` |
+| 흐름도·하루 리뷰·실시간 보기 | `Research_Log\flow.html`을 브라우저로 열기 |
+| 이정표 남기기 | `python Research_Log\tools\milestone.py --title "..." --summary "..."` |
+| 앱 화면 캡처 | `python Research_Log\tools\rlog.py shot QuPath --note "..."` |
+| 지금 터미널 화면 캡처 | `powershell -ExecutionPolicy Bypass -File Research_Log\tools\capture_screen.ps1` |
 | 전체 화면 캡처 | 위 명령 끝에 `-FullScreen` |
 | 결과 파일 버전 보존 | `python Research_Log\tools\snapshot_artifacts.py` |
 | 열람 화면 갱신 | `python Research_Log\tools\build_index.py` |
@@ -139,6 +154,64 @@ python Agent-research-log\install.py "C:\path\to\project"
 | Codex 대화 가져오기 | `python Research_Log\tools\import_codex.py` |
 | 세션별 토큰 사용량 집계 | `python Research_Log\tools\usage_summary.py` |
 | hook을 켜기 전의 Claude 대화 복원 | `python Research_Log\tools\backfill_transcripts.py 2026-12-13` |
+
+## 흐름도, 하루 리뷰, 실시간 보기 (`flow.html`)
+
+작업의 흐름을 머릿속에 그리기 위한 화면입니다. `Research_Log\flow.html`을 열거나, 열람 화면 왼쪽의 "흐름도·리뷰"를 누릅니다. 서버 없이 파일 그대로 열립니다.
+
+**흐름도**
+- **큰 흐름**은 이정표만, **모든 지시**는 지시 하나하나를 카드로 보여 줍니다. 세션마다 칸이 나뉘고 위에서 아래로 시간이 흐릅니다.
+- 위쪽 띠는 하루 전체입니다. 막대는 지시부터 답변까지, ◆는 이정표입니다. 누르면 그 카드로 갑니다.
+- 카드를 누르면 지시, 답변, 실행한 명령, 바뀐 파일, 그림, 화면 캡처와 "이어받은 작업 / 여기서 이어진 작업"이 나옵니다. `↑` `↓` 키로 넘깁니다.
+- **▶ 순서대로 보기**는 카드를 시간 순서로 하나씩 펼쳐 보여 줍니다.
+- 파란 점선(파일 연결)은 **파일 이름으로 추정**한 것입니다. 뒤의 작업이 같은 파일을 바꿨거나, 명령이나 지시에 그 파일 이름이 나온 경우입니다. 파일을 누가 만들었는지 시각으로만 추정한 경우는 연한 선과 "시각으로만 연결" 표시로 구분합니다. 여러 작업이 동시에 돌 때 바뀐 파일은 "다른 작업의 것일 수 있음"으로 표시하고 선으로 잇지 않습니다.
+
+**하루 리뷰**: 일일 보고서와 그날의 이정표를 큰 그림과 함께 차례로 보며 "확인함 / 다시 볼 것"과 메모를 남깁니다. 표시와 메모는 그 브라우저에만 저장됩니다. "리뷰 복사"를 눌러 Claude 대화창에 붙여 넣으면 다시 볼 것을 바로 맡길 수 있습니다.
+
+**전체 날짜**: 날마다 이정표를 한 줄로 이어 보여 주고, 일일 보고서의 미완성 작업을 함께 보여 줍니다.
+
+**● 실시간**: 켜 두면 5초마다 새 기록을 읽어 세션별로 지금 무엇을 하는지, 마지막 명령, 최근 화면을 보여 줍니다. 명령이 끝날 때 기록되므로, 오래 도는 명령 하나가 실행되는 동안에는 변화가 없습니다.
+
+## 이정표: 큰 사건마다 짧은 요약
+
+하루에 한 번 쓰는 보고서와 별개로, 결과가 나왔을 때, 무엇을 정했을 때, 문제를 찾거나 풀었을 때 에이전트가 그 자리에서 한 건씩 남깁니다.
+
+```powershell
+python Research_Log\tools\milestone.py --title "군집화 완료: 6개 군집" --summary "패치 1,240개를 묶음. silhouette 0.41." --kind result --files outputs/umap.png --next "군집 3 확인"
+```
+
+- 종류: `step`(단계), `result`(결과), `decision`(결정), `problem`(문제), `question`(질문). 상태: `done`, `doing`, `blocked`.
+- **자주 남기게 하는 방법**: 세션을 시작할 때 hook이 에이전트에게 쓰는 법을 알려 줍니다. 마지막 이정표 뒤로 파일 4개, 명령 8개, 40분 중 하나가 쌓이면 다시 알려 줍니다(최소 15분 간격). 남길지는 에이전트가 판단하며, 작업을 막지 않습니다. 기준은 `config.json`의 `milestones`에서 바꿉니다.
+- **빠뜨렸을 때**: 그림이 나왔거나, 파일이 3개 이상 바뀌었거나, 15분 이상 걸린 지시에 이정표가 없으면 지시와 답변 앞부분으로 "자동 요약" 카드를 만듭니다(점선 테두리).
+
+## 앱 화면 캡처 (QuPath, mitosis clustering tool 등)
+
+QuPath나 브라우저 기반 도구가 열려 있으면 명령 실행 뒤, 답변 뒤, 이정표를 남길 때 그 창의 화면을 저장합니다. 대상 창은 `config.json`의 `capture_apps`에서 정합니다.
+
+```json
+"capture_apps": [
+  {"name": "QuPath", "process": "QuPath*", "title": ""},
+  {"name": "MitosisTool", "process": "chrome,msedge", "title": "Mitosis3 Subgroup Review*"}
+]
+```
+
+- **지정한 창만** 찍습니다. 전체 화면은 찍지 않으며, 위에 겹친 다른 창은 들어가지 않습니다. 브라우저는 제목 패턴이 반드시 필요하고, 탭과 주소창을 뺀 페이지 부분만 저장합니다.
+- 직전과 거의 같은 화면은 건너뜁니다.
+- 중요한 순간에 직접 찍기: `python Research_Log\tools\rlog.py shot QuPath --note "검출 후"` (메모를 붙이면 같은 화면이라도 저장)
+- 분석 스크립트 안에서 쓰기:
+
+  ```python
+  import sys; sys.path.insert(0, r"C:\path\to\project\Research_Log\tools")
+  import rlog
+  rlog.shot("QuPath", note="검출 후")
+  with rlog.autoshot("QuPath", every=30):      # 오래 걸리는 작업: 30초마다
+      run_detection()
+  rlog.step("검출 완료", "슬라이드 8장, 세포 12,431개", files=["results/cells.csv"])   # 이정표
+  ```
+
+- QuPath 안에서 찍는 스크립트: `extras/qupath_snapshot.groovy` (**실제 QuPath에서 아직 시험하지 못했습니다**)
+- 한계: 최소화된 창은 건너뜁니다. 완전히 가려진 브라우저는 가려지기 직전 화면이 저장됩니다. Firefox는 지원하지 않습니다. 여러 세션이 동시에 일하면, 화면은 그때 명령을 실행한 세션의 것으로 기록됩니다.
+- **QuPath 화면과 창 제목에는 슬라이드 이름이 들어갑니다.** 환자 식별 정보가 있을 수 있으니 `Research_Log/`를 밖으로 내보내지 마세요.
 
 ## 날짜별 일지 (`days/<날짜>.html`)
 
@@ -206,6 +279,10 @@ python Agent-research-log\install.py "C:\path\to\project"
 | `capture_enabled` | `false`면 화면 캡처를 끔 | `true` |
 | `capture_min_interval_sec` | 캡처 사이의 최소 간격(초) | 3 |
 | `capture_window_process` | 캡처할 창의 프로세스 이름 | `WindowsTerminal` |
+| `capture_apps` | 화면을 찍을 앱 창(이름, 프로세스, 제목 패턴). `[]`이면 끔 | QuPath, MitosisTool |
+| `app_capture_min_interval_sec` | 명령 실행 뒤 앱 캡처의 최소 간격(초) | 20 |
+| `live_refresh_sec` | 일하는 중 흐름도 자료를 새로 만드는 최소 간격(초) | 20 |
+| `milestones` | 이정표 알림(`remind`, `after_files`, `after_commands`, `after_minutes`, `remind_gap_min`)과 자동 요약 기준(`auto_files`, `auto_minutes`) | 본문 참고 |
 | `language` | 열람 화면의 기본 언어 (`ko` / `en`) | `ko` |
 | `title` | 열람 화면 제목 | `Agent Research Log` |
 | `session_labels` | 세션 ID에 붙일 이름. 예: `{"3130480a-...": "팀장"}` | 비어 있음 |
@@ -217,13 +294,16 @@ python Agent-research-log\install.py "C:\path\to\project"
 ```text
 project/
 ├── .claude/
-│   ├── settings.json                  hook 5개
+│   ├── settings.json                  hook 6개
 │   └── skills/research-log/SKILL.md
 └── Research_Log/
     ├── config.json
     ├── index.html                     열람 화면
-    ├── events/<날짜>/<세션ID>.jsonl    지시, 답변, 파일 쓰기
-    ├── screens/<날짜>/*.png            창 캡처
+    ├── flow.html, data/               흐름도·리뷰·실시간 화면과 그 자료
+    ├── milestones.jsonl               이정표
+    ├── events/<날짜>/<세션ID>.jsonl    지시, 답변, 파일 쓰기, 명령
+    ├── screens/<날짜>/*.png            터미널 창과 앱 창 캡처
+    ├── captures.jsonl                 앱 창 캡처의 시각, 메모, 세션
     ├── artifacts/<경로>/<시각>_<해시>   결과 파일 버전 사본
     ├── artifacts.jsonl                 결과 파일 변경 이력
     ├── daily_reports/<날짜>.md
@@ -234,19 +314,27 @@ project/
 
 - **`Research_Log/`는 내부용입니다.** 지시 원문, 화면 캡처, 결과 파일 사본에 환자 정보 같은 민감한 내용이 들어갈 수 있습니다.
   외부로 공유하거나 git에 올리지 마세요. 설치 스크립트가 만드는 `.gitignore`가 원본 기록을 제외합니다.
-- 화면 캡처는 창이 다른 창에 가려져 있어도 찍히지만, **최소화되어 있으면 건너뜁니다.**
+- 화면 캡처는 창이 다른 창에 가려져 있어도 찍히지만, **최소화되어 있으면 건너뜁니다.** 대상 창이 없을 때 전체 화면을 대신 찍지 않습니다(`-FullScreen`을 직접 붙인 때만).
 - hook 명령에는 설치한 프로젝트의 절대 경로가 들어갑니다. 프로젝트 폴더를 옮겼으면 `install.py`를 다시 실행하세요.
 - hook은 어떤 경우에도 에이전트의 작업을 막지 않습니다. 기록에 실패하면 조용히 넘어갑니다.
-- **비밀값 가림**: 기록하기 전에 API 키, GitHub·Slack 토큰, AWS 키, JWT, 개인 키, `password=...` 형태의 값을 `[REDACTED]`로 바꿉니다.
+- **비밀값 가림**: 기록하기 전에 API 키, GitHub·Slack 토큰, AWS 키, JWT, 개인 키, `password=...`, `--password ...`, `Authorization: ...`, 주소 속 비밀번호 형태의 값을 `[REDACTED]`로 바꿉니다.
   흔한 형식만 잡으며, **환자 정보 같은 개인정보는 가리지 않습니다.**
 
 ## 보안
 
 - 이 도구는 네트워크를 쓰지 않습니다. 외부로 보내는 코드가 없고, 외부 패키지도 설치하지 않습니다(Python 표준 라이브러리와 PowerShell 기본 기능만 사용).
 - hook은 에이전트가 일할 때마다 자동으로 실행되는 명령입니다. 그래서 **출처를 모르는 hook·skill·plugin은 설치 전에 코드를 읽어야 합니다.**
-  이 저장소의 hook이 실행하는 것은 `Research_Log/tools/log_event.py` 하나이고, 그 파일이 부르는 것은 같은 폴더의 스크립트뿐입니다. 전부 합쳐 수백 줄이라 직접 읽어 볼 수 있습니다.
+  이 저장소의 hook이 실행하는 것은 `Research_Log/tools/log_event.py` 하나이고, 그 파일이 부르는 것은 같은 폴더의 스크립트뿐입니다. 외부 코드는 없으며 전부 직접 읽어 볼 수 있습니다.
 - 설치 스크립트는 프로젝트의 `.claude/settings.json`에 hook만 추가하고, 권한 설정(`permissions`)은 건드리지 않습니다.
 - 다른 사람이 만든 비슷한 도구의 기능이 필요하면, 그 도구를 설치하기보다 필요한 기능만 이 스크립트에 직접 구현하는 쪽을 권합니다.
+
+## 아직 시험하지 못한 것 (2026-12-17 판)
+
+- 실제 QuPath 창 캡처와 `extras/qupath_snapshot.groovy` (시험용 창과 Chrome·Edge로만 확인)
+- 실행 중인 mitosis clustering tool 화면 (제목 패턴은 그 도구의 코드에서 확인)
+- 긴 실제 작업에서 에이전트가 이정표를 얼마나 충실히 남기는지 (짧은 실제 Claude Code 세션에서 명령 기록, 실패한 명령, 이정표 알림이 도는 것은 확인)
+- 처음 설치하면 명령 하나와 QuPath 화면 하나가 흐름도에 남는지 먼저 확인하세요.
+- 알려진 한계: 답변이 끝난 뒤 백그라운드 작업이 만든 그림은 흐름도 카드에 나오지 않습니다(일지 아래쪽 그림 모음에는 나옵니다).
 
 ## 문제 해결
 

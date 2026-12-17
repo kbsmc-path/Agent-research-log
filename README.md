@@ -16,6 +16,14 @@ It was built for setups where several agents run side by side in one terminal wi
 
 The pictures below use a small made-up project (a flower-measurement demo), not real work.
 
+**Flow diagram** – the big events (milestones) of a day in time order, one lane per session. Lines mean "next work", "uses a file made earlier" and "message between agents". Select a card to see its prompt, answer, commands, files and screens. (The demo content is Korean; the page itself switches to English. The app screens in it are drawn, not real.)
+
+![Flow diagram](docs/flow.png)
+
+**Daily review** – go through the milestones one by one, mark them "checked" or "look again", and leave notes.
+
+![Daily review](docs/review.png)
+
 **Daily journal** – one page per day. Every prompt is shown with its answer, the result files that changed during that turn, the figures, and the terminal captures taken at the prompt and at the answer. A daily report (Markdown) is rendered at the top when one exists.
 
 ![Daily journal](docs/journal.png)
@@ -42,9 +50,13 @@ The pictures below use a small made-up project (a flower-measurement demo), not 
 |---|---|---|
 | You submit a prompt | prompt text, terminal screenshot | `events/`, `screens/` |
 | The agent writes or edits a file | file path | `events/` |
+| The agent runs a command | command and description, credentials masked, and the beginning of the error if it failed; pure look-around commands (`ls`, `grep`, ...) are left out | `events/` |
+| The agent messages another agent | recipient and the beginning of the message | `events/` |
+| **Something big happens** | a **milestone**: title, 2-4 sentence summary, kind, files, next step | `milestones.jsonl` |
+| After commands, answers and milestones | pictures of the configured app windows (QuPath, ...) | `screens/`, `captures.jsonl` |
 | An answer finishes | answer text, screenshot, versioned copies of changed result files | `events/`, `screens/`, `artifacts/` |
 | A subagent finishes | its result | `events/` |
-| Every prompt and answer | the viewer and the daily journal pages are rebuilt | `index.html`, `days/<date>.html` |
+| Every prompt and answer | all pages are rebuilt (while the agent works, the flow data is refreshed about every 20 s) | `index.html`, `flow.html`, `days/<date>.html` |
 | `/research-log` | a daily report | `daily_reports/` |
 
 Result files are copied as `<time>_<hash>` each time their content changes, so an overwritten figure or table can still be opened.
@@ -74,13 +86,13 @@ python Agent-research-log\install.py "C:\path\to\project"
 ```
 
 The installer copies the scripts to `Research_Log/tools/`, creates `Research_Log/config.json` (kept if it exists), copies the skill to
-`.claude/skills/research-log/`, and **adds** five hooks to `.claude/settings.json` (existing settings are kept, a `.bak` is written, re-running does not duplicate hooks).
-It also writes `Research_Log/.gitignore` so raw logs are never committed. Run the same command again to update the tools.
+`.claude/skills/research-log/`, and **adds** six hooks to `.claude/settings.json` (existing settings are kept, a `.bak` is written, re-running does not duplicate hooks).
+It also writes `Research_Log/.gitignore` so raw logs are never committed. Run the same command again to update the tools: your records and settings are kept, and settings that are new in this version are added to `config.json` (with a `.bak`). Then open `/hooks` once in running Claude Code windows, or restart them.
 
 ## Use with Claude Code
 
 1. Open Claude Code in the project.
-2. **Once**, type `/hooks`, check that `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `SubagentStop` and `Stop` are listed, and press Esc (or restart Claude Code). Do this in every session window of the project.
+2. **Once**, type `/hooks`, check that `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `SubagentStop` and `Stop` are listed, and press Esc (or restart Claude Code). Do this in every session window of the project.
 3. Work as usual.
 4. Open `Research_Log\index.html` in a browser; press F5 to refresh. The top of the page lists the **journal by day**; open a day to read it turn by turn.
 5. For a daily summary, type `/research-log` (add `capture` for a screenshot). The skill text is in Korean; edit `SKILL.md` if you prefer another language.
@@ -107,7 +119,10 @@ It also writes `Research_Log/.gitignore` so raw logs are never committed. Run th
 
 | Task | Command (run in the project folder) |
 |---|---|
-| Screenshot now | `powershell -ExecutionPolicy Bypass -File Research_Log\tools\capture_screen.ps1` (`-FullScreen` for the whole screen) |
+| Flow, daily review, live view | open `Research_Log\flow.html` in a browser |
+| Record a milestone | `python Research_Log\tools\milestone.py --title "..." --summary "..."` |
+| Picture of an app window | `python Research_Log\tools\rlog.py shot QuPath --note "..."` |
+| Screenshot of the terminal now | `powershell -ExecutionPolicy Bypass -File Research_Log\tools\capture_screen.ps1` (`-FullScreen` for the whole screen) |
 | Version result files | `python Research_Log\tools\snapshot_artifacts.py` |
 | Rebuild the viewer | `python Research_Log\tools\build_index.py` |
 | Watch for file changes | `python Research_Log\tools\watch.py` |
@@ -115,6 +130,54 @@ It also writes `Research_Log/.gitignore` so raw logs are never committed. Run th
 | Token usage per session | `python Research_Log\tools\usage_summary.py` |
 | Recover Claude prompts from before the hooks were on | `python Research_Log\tools\backfill_transcripts.py 2026-12-13` |
 | Self-test | `python tests\smoke_test.py` (in this repository) |
+
+## Flow, daily review and live view (`flow.html`)
+
+This page is for picturing how the work went. Open `Research_Log\flow.html`, or "Flow & review" in the viewer's menu. It works as a plain file, without a server.
+
+- **Flow.** "Milestones" shows the big events only, "Every prompt" shows one card per prompt. Time runs downwards, one lane per session. The strip on top is the whole day (bar = prompt to answer, ◆ = milestone). A card opens the prompt, answer, commands, files, pictures and what it builds on or leads to; `↑` `↓` move in time order and "▶ Step through" plays the day card by card. Blue dashed file links are **inferred from file names**: a later turn changed the same file, or its command or prompt names it. When only the time tells who made the file, the line is faint and the card says "linked by time only". A file that changed while several turns were working is marked "may belong to another turn" and never linked.
+- **Daily review.** The daily report and each milestone with large pictures, "checked / look again" marks and notes. Marks and notes stay in that browser; "Copy review" gives text to paste into the chat.
+- **All days.** One chain of milestones per day, plus the unfinished items of the daily reports.
+- **● Live.** Reads new records every 5 seconds and shows what each session is doing, its last command and latest pictures. Commands are recorded when they finish, so nothing moves during one long command.
+
+## Milestones: a short summary at every big event
+
+In addition to the daily report, the agent records a milestone when a result is there, something was decided, or a problem was found or solved.
+
+```powershell
+python Research_Log\tools\milestone.py --title "Clustering finished: 6 groups" --summary "1,240 patches, silhouette 0.41." --kind result --files outputs/umap.png --next "check group 3"
+```
+
+- Kinds: `step`, `result`, `decision`, `problem`, `question`. Status: `done`, `doing`, `blocked`.
+- **How it happens often enough:** at session start a hook tells the agent how to do it, and reminds it when 4 files, 8 commands or 40 minutes have passed since the last milestone (at most every 15 minutes). The agent decides whether there is something to record; nothing is blocked. Change the limits under `milestones` in `config.json`.
+- **If it was forgotten:** a prompt that produced a figure, changed 3 or more files or took 15 minutes or more gets an "automatic" card made of the prompt and the beginning of the answer (dashed border).
+
+## Pictures of analysis apps (QuPath, browser tools)
+
+When QuPath or a browser-based tool is open, its window is saved after commands, answers and milestones. Set the windows in `config.json`:
+
+```json
+"capture_apps": [
+  {"name": "QuPath", "process": "QuPath*", "title": ""},
+  {"name": "MitosisTool", "process": "chrome,msedge", "title": "Mitosis3 Subgroup Review*"}
+]
+```
+
+- Only matching windows are captured, never the whole screen, and a window lying on top is not in the picture. A browser needs a title pattern, and only the page is saved, without tabs or address bar. Practically unchanged pictures are skipped.
+- From a script:
+
+  ```python
+  import sys; sys.path.insert(0, r"C:\path\to\project\Research_Log\tools")
+  import rlog
+  rlog.shot("QuPath", note="after detection")   # with a note it is always saved
+  with rlog.autoshot("QuPath", every=30):       # long runs: every 30 s
+      run_detection()
+  rlog.step("Detection finished", "12,431 cells in 8 slides", files=["results/cells.csv"])   # a milestone
+  ```
+
+- `extras/qupath_snapshot.groovy` takes the picture from inside QuPath (**not yet tried in a real QuPath**).
+- Limits: minimized windows are skipped; a fully covered browser shows its last visible state; Firefox is not supported; with several sessions at work, a picture belongs to the session whose command triggered it.
+- **QuPath screens and window titles contain slide names**, which can identify patients. Keep `Research_Log/` private.
 
 ## The daily journal (`days/<date>.html`)
 
@@ -159,16 +222,27 @@ Sections, top to bottom: journal by day (links to the daily pages), timeline, fi
 | `exclude_parts` | path parts to skip | `Research_Log`, `__pycache__`, `node_modules`, `.claude`, `.git` |
 | `copy_max_mb` / `hash_max_mb` | above this size: no copy / no hash | 25 / 50 |
 | `capture_enabled`, `capture_min_interval_sec`, `capture_window_process` | screenshot switch, minimum gap, window process | `true`, 3, `WindowsTerminal` |
+| `capture_apps` | app windows to capture (name, process, title pattern); `[]` turns it off | QuPath, MitosisTool |
+| `app_capture_min_interval_sec`, `live_refresh_sec` | minimum seconds between app captures after commands / between flow refreshes while working | 20, 20 |
+| `milestones` | reminder limits (`remind`, `after_files`, `after_commands`, `after_minutes`, `remind_gap_min`) and limits for automatic cards (`auto_files`, `auto_minutes`) | see above |
 | `session_labels` | names for session ids, e.g. `{"3130480a-...": "lead"}` | empty |
 
 ## Privacy and security
 
 - **`Research_Log/` is for internal use.** Prompts, screenshots and file copies can contain sensitive data (for example patient information). Do not share it or commit it.
-- Before writing, the logger masks common credential shapes (API keys, GitHub/Slack tokens, AWS keys, JWTs, private keys, `password=...`). It does **not** remove personal data.
-- The kit makes no network calls and installs no third-party packages. Hooks run automatically with your user rights, so read any hook, skill or plugin before installing it; here the hook runs `Research_Log/tools/log_event.py`, which only calls scripts in the same folder (a few hundred lines in total).
+- Before writing, the logger masks common credential shapes (API keys, GitHub/Slack tokens, AWS keys, JWTs, private keys, `password=...`, `--password ...`, `Authorization: ...`, passwords in URLs). It does **not** remove personal data.
+- The kit makes no network calls and installs no third-party packages. Hooks run automatically with your user rights, so read any hook, skill or plugin before installing it; here the hook runs `Research_Log/tools/log_event.py`, which only calls scripts in the same folder.
 - The installer adds hooks only; it does not change `permissions`.
 - Hooks never block the agent: on any error they exit quietly.
-- Screenshots work when the window is covered but are skipped when it is minimized. Hook commands contain the project's absolute path; re-run the installer after moving the folder.
+- Screenshots work when the window is covered but are skipped when it is minimized. If the window is not found, nothing is captured; only `-FullScreen` takes the whole screen. Hook commands contain the project's absolute path; re-run the installer after moving the folder.
+
+## Not yet tested (version of 2026-12-17)
+
+- Capturing a real QuPath window, and `extras/qupath_snapshot.groovy` (checked with test windows, Chrome and Edge only).
+- The running mitosis clustering tool (its title pattern was taken from the tool's code).
+- How faithfully the agent records milestones during long real work (in a short real Claude Code session, command records, failed commands and the milestone reminder did work).
+- After installing, first check that one command and one QuPath picture show up in the flow.
+- Known limit: a figure made by a background job after the answer has no card in the flow (it is in the picture section at the bottom of the journal).
 
 ## Troubleshooting
 

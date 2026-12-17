@@ -3,6 +3,9 @@ Research_Log/artifacts/<relpath>/<timestamp>_<sha8><ext> and logged in artifacts
 so an overwritten figure/table/report can still be opened later."""
 import os, sys, json, glob, hashlib, shutil, datetime
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from store import load_cfg
+
 LOG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROJ = os.path.dirname(LOG)
 STATE = os.path.join(LOG, 'artifacts', '_state.json')
@@ -18,7 +21,7 @@ def sha(path):
 
 
 def main():
-    cfg = json.load(open(os.path.join(LOG, 'config.json'), encoding='utf-8'))
+    cfg = load_cfg(strict=True)
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     try:
         fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
